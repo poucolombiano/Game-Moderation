@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const {
   Client, Events, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  AttachmentBuilder, ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, TextDisplayBuilder, MessageFlags,
+  AttachmentBuilder, StringSelectMenuBuilder, ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, TextDisplayBuilder, MessageFlags,
 } = require("discord.js");
 
 const env = process.env;
@@ -537,6 +537,7 @@ const COMANDOS_MOD = {
 const COMANDOS = [
   { name: "rules", description: "Publica las reglas del servidor", default_member_permissions: "8" },
   { name: "moderations", description: "Publica la información de moderación", default_member_permissions: "8" },
+  { name: "levels", description: "Publica los niveles y roles de color", default_member_permissions: "8" },
   ...Object.entries(COMANDOS_MOD).map(([name, { description, options = [] }]) => ({
     name, description,
     // Discord exige las opciones obligatorias primero
@@ -577,15 +578,144 @@ async function enviarModeracion(canal) {
   });
 }
 
+// ── Niveles y colores ──
+const IMAGEN_NIVELES = path.join(__dirname, "Levels.png");
+
+const NIVELES = {
+  1: "1585658708812369980",
+  5: "1585658708812369981",
+  10: "1585658708812369982",
+  15: "1585658708812369983",
+  20: "1585658708812369984",
+  25: "1585658708812369985",
+  30: "1585658708812369986",
+  40: "1585658708812369987",
+  45: "1585658708812369988",
+  50: "1585658708812369989",
+  60: "1585658708816568525",
+  70: "1585658708816568526",
+  80: "1585658708816568527",
+  90: "1585658708816568528",
+  100: "1585658708816568529",
+};
+const NIVEL_COLORES = 15;
+const ROLES_CON_COLOR = Object.entries(NIVELES).filter(([n]) => Number(n) >= NIVEL_COLORES).map(([, id]) => id);
+
+const COLORES = [
+  { id: "1585658708824686750", nombre: "Azul", emoji: "🔵" },
+  { id: "1585658708824686749", nombre: "Gris", emoji: "🩶" },
+  { id: "1585658708824686748", nombre: "Café", emoji: "🟤" },
+  { id: "1585658708824686747", nombre: "Morado", emoji: "🟣" },
+  { id: "1585658708824686746", nombre: "Verde", emoji: "🟢" },
+  { id: "1585658708824686745", nombre: "Rosa", emoji: "🩷" },
+  { id: "1585658708816568534", nombre: "Lila", emoji: "🪻" },
+  { id: "1585658708816568533", nombre: "Durazno", emoji: "🍑" },
+  { id: "1585658708816568532", nombre: "Blanco", emoji: "⚪" },
+  { id: "1585658708816568531", nombre: "Amarillo", emoji: "🟡" },
+  { id: "1585658708816568530", nombre: "Rojo", emoji: "🔴" },
+];
+
+const nivel = (n) => `<@&${NIVELES[n]}>`;
+const beneficio = (n, detalle) => `${nivel(n)}\n• ${detalle}`;
+const celeste = () => new EmbedBuilder().setColor(0x55acee);
+
+function textoNiveles() {
+  return [
+    "> **A medida que participes en el chat, subirás de nivel y desbloquearás nuevos beneficios al alcanzar ciertas metas.**",
+    "### 🔹 Beneficios",
+    [
+      beneficio(1, "Puedes hablar en todos los canales y unirte a canales de voz."),
+      beneficio(5, "Puedes enviar imágenes en los canales multimedia y hablar en los canales de voz permitidos."),
+      beneficio(10, "Puedes reaccionar en los canales de texto y enviar imágenes en los canales sociales (sin GIFs)."),
+      beneficio(15, "Puedes enviar GIFs apropiados en los canales de la comunidad y usar el sistema de colores."),
+      beneficio(20, "Sin beneficios adicionales."),
+      beneficio(25, "Sin beneficios adicionales."),
+      beneficio(30, "Acceso a un canal de voz exclusivo para nivel 30 o superior."),
+      beneficio(40, "Puedes usar el panel de sonidos en los canales de voz."),
+      beneficio(45, "Recibes un color exclusivo."),
+      beneficio(50, "Recibes un color exclusivo."),
+    ].join("\n\n"),
+    "🔹 **Recuerda seguir las reglas del servidor y usar solo GIFs, imágenes y videos que cumplan nuestras normas y los Términos de Servicio de Discord. Estos permisos deben usarse de forma apropiada y relacionada con la conversación. Cualquier abuso puede resultar en moderación a criterio del staff.**",
+    "### 🔹 Más niveles",
+    "**Estos niveles no dan beneficios adicionales aparte de su rol. Hay roles hasta el nivel 100+, ¡pero puedes seguir subiendo indefinidamente!**",
+    [60, 70, 80, 90, 100].map((n) => `• ${nivel(n)}`).join("\n"),
+    "> Puedes ver tu progreso y tu nivel actual con el comando /rank en el canal correspondiente.",
+    "### 🔹 Mejoras del servidor",
+    "• Quienes mejoren el servidor reciben de inmediato el rol **Magical Booster**, con acceso al canal de voz exclusivo de nivel 30+, permiso para publicar imágenes y GIFs, y los demás beneficios de este rol.\n" +
+      "• Además, los boosters tienen acceso a degradados de color exclusivos opcionales.",
+    "Usa estos beneficios con responsabilidad y respeta las normas de la comunidad.",
+    "### 🌟 Roles\n¡Abajo encontrarás los roles opcionales que puedes elegir!",
+  ].join("\n\n");
+}
+
+const menuColores = () =>
+  new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId("color")
+      .setPlaceholder("Haz una selección")
+      .addOptions(
+        ...COLORES.map((c) => ({ label: c.nombre, value: c.id, emoji: c.emoji })),
+        { label: "Quitar mi color", value: "ninguno", emoji: "✖️" }
+      )
+  );
+
+async function enviarNiveles(canal) {
+  if (!fs.existsSync(IMAGEN_NIVELES)) throw new Error("Falta el archivo Levels.png junto a index.js");
+  await canal.send({
+    embeds: [
+      celeste().setImage("attachment://Levels.png"),
+      celeste().setTitle("🌟 Recompensas por nivel").setDescription(textoNiveles()),
+    ],
+    files: [new AttachmentBuilder(IMAGEN_NIVELES, { name: "Levels.png" })],
+    allowedMentions: { parse: [] },
+  });
+  await canal.send({
+    embeds: [celeste()
+      .setTitle("🎨 Roles de color")
+      .setDescription(
+        `**Nivel ${NIVEL_COLORES}+**\n\n` +
+        `¡Alcanza el ${nivel(NIVEL_COLORES)} para desbloquear los colores! Elige tu favorito en el menú de abajo.\n\n` +
+        COLORES.map((c) => `${c.emoji} <@&${c.id}> — ${c.nombre}`).join("\n")
+      )],
+    components: [menuColores()],
+    allowedMentions: { parse: [] },
+  });
+}
+
+// Solo un color a la vez
+async function elegirColor(i) {
+  const elegido = i.values[0];
+  await enCola(i.user.id, async () => {
+    const miembro = await i.guild.members.fetch({ user: i.user.id, force: true });
+    if (!ROLES_CON_COLOR.some((id) => miembro.roles.cache.has(id)))
+      return i.editReply({ content: `Necesitas ser nivel ${NIVEL_COLORES} o superior para usar los colores.` });
+    if (mutes[miembro.id]) return i.editReply("No puedes cambiar de color mientras estás silenciado.");
+
+    const color = COLORES.find((c) => c.id === elegido);
+    if (color && !i.guild.roles.cache.get(color.id)?.editable)
+      return i.editReply("No puedo asignar ese color. Avisa al staff.");
+
+    const quitar = COLORES.map((c) => c.id).filter((id) => id !== elegido && miembro.roles.cache.has(id));
+    if (quitar.length) await miembro.roles.remove(quitar);
+    if (color && !miembro.roles.cache.has(color.id)) await miembro.roles.add(color.id);
+
+    await i.editReply({
+      content: color ? `Ahora tienes el color <@&${color.id}>.` : "Se quitó tu color.",
+      allowedMentions: { parse: [] },
+    });
+  });
+}
+
 // ── Discord ──
 client.on(Events.InteractionCreate, async (i) => {
   try {
     if (i.isChatInputCommand()) {
-      if (i.commandName === "rules" || i.commandName === "moderations") {
+      if (["rules", "moderations", "levels"].includes(i.commandName)) {
         if (!i.memberPermissions?.has("Administrator")) return await i.reply({ content: "Solo administradores.", flags: oculto });
         await i.deferReply({ flags: oculto });
         if (i.commandName === "rules") await enviarReglas(await client.channels.fetch(CANAL_REGLAS));
-        else await enviarModeracion(i.channel);
+        else if (i.commandName === "moderations") await enviarModeracion(i.channel);
+        else await enviarNiveles(i.channel);
         return await i.editReply("Mensaje publicado.");
       }
       const comando = COMANDOS_MOD[i.commandName];
@@ -594,6 +724,13 @@ client.on(Events.InteractionCreate, async (i) => {
         return await i.reply({ content: "No tienes permiso.", flags: oculto });
       await i.deferReply({ flags: oculto });
       return await comando.run(i);
+    }
+
+    if (i.isStringSelectMenu() && i.customId === "color") {
+      await i.deferReply({ flags: oculto });
+      // Reinicia el menú para poder volver a elegir la misma opción
+      i.message.edit({ components: [menuColores()] }).catch(() => {});
+      return await elegirColor(i);
     }
 
     if (i.isButton() && i.customId === "mis_puntos") {
