@@ -234,4 +234,11 @@ ruta("/online", async () => {});
 ruta("/powers", async () => {});
 
 app.listen(env.PORT || 3000, () => console.log("Servidor web listo"));
-client.login(env.DISCORD_TOKEN);
+
+// ── Conexión (con diagnóstico) ──
+client.on("error", (e) => console.error("[Discord]", e));
+client.on("shardDisconnect", (e) => console.error("[Desconectado] código", e.code));
+fetch("https://discord.com/api/v10/gateway/bot", { headers: { Authorization: `Bot ${env.DISCORD_TOKEN}` } })
+  .then((r) => console.log("[Prueba Discord] estado", r.status))
+  .catch((e) => console.error("[Prueba Discord]", e.message));
+client.login(env.DISCORD_TOKEN).catch((e) => console.error("[Login]", e));
