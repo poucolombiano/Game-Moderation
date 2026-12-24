@@ -44,7 +44,7 @@ const componentes = [
   caja([
     "**Trata a los usuarios como quieres que te traten.** No hagas comentarios irrespetuosos, discriminatorios o de odio hacia otros Bloxburgers.",
     "**No amenaces a otros usuarios.** Esto incluye doxxear, intimidar, suplantar o causar incomodidad intencionalmente a otros Bloxburgers.",
-    "**Sigue las indicaciones de los moderadores.** Por favor **usa solo inglés**, evita el formato excesivo en conversaciones casuales y detén las conversaciones para que los moderadores puedan intervenir cuando lo pidan.",
+    "**Sigue las indicaciones de los moderadores.** Por favor **usa solo español**, evita el formato excesivo en conversaciones casuales y detén las conversaciones para que los moderadores puedan intervenir cuando lo pidan.",
     "**Guárdate el drama.** Las discusiones o peleas que ocurran fuera de nuestro servidor no necesitan llegar a este.",
   ]),
   texto("### 🔹 Mantén las conversaciones apropiadas"),
@@ -137,10 +137,69 @@ function leerDuracion(valor) {
 const formatoDuracion = (min) =>
   min % 1440 === 0 ? `${min / 1440}d` : min % 60 === 0 ? `${min / 60}h` : `${min}m`;
 
+// ── Roles de muteados ──
+const ROL_MUTE = "1585658708833079382";
+const STORE_MUTES = "DiscordMutes_v1";
+let mutes = null; // { userId: { guildId, roles } }
+let guardado = Promise.resolve();
+
+async function cargarMutes() {
+  if (mutes) return mutes;
+  const r = await rbx(dsUrl(STORE_MUTES, "activos"));
+  if (!r.ok && r.status !== 404) throw new Error(`DataStore ${r.status}`);
+  const datos = r.ok ? await r.json() : {};
+  mutes = mutes || datos;
+  return mutes;
+}
+
+function guardarMutes() {
+  guardado = guardado.catch(() => {}).then(() => dsSet(STORE_MUTES, "activos", mutes));
+  return guardado;
+}
+
+async function quitarRoles(miembro) {
+  await cargarMutes();
+  // Solo se quitan los roles que el bot puede manejar (no Booster, roles de bots ni superiores al suyo)
+  const quitables = miembro.roles.cache.filter((r) => r.id !== miembro.guild.id && r.id !== ROL_MUTE && r.editable);
+  const previos = mutes[miembro.id]?.roles || [];
+  mutes[miembro.id] = { guildId: miembro.guild.id, roles: [...new Set([...previos, ...quitables.keys()])] };
+  await guardarMutes(); // primero se guardan, después se quitan
+
+  const fijos = miembro.roles.cache.filter((r) => r.id !== miembro.guild.id && !r.editable);
+  await miembro.roles.set([...new Set([...fijos.keys(), ROL_MUTE])]);
+}
+
+async function olvidarMute(userId) {
+  await cargarMutes();
+  if (!mutes[userId]) return;
+  delete mutes[userId];
+  await guardarMutes();
+}
+
+// Devuelve los roles cuando el mute termina (o si alguien lo quita a mano)
+async function revisarMutes() {
+  await cargarMutes();
+  for (const userId of Object.keys(mutes)) {
+    await enCola(userId, async () => {
+      const dato = mutes[userId];
+      if (!dato) return;
+      const guild = await client.guilds.fetch(dato.guildId);
+      const miembro = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
+      if (!miembro || miembro.communicationDisabledUntilTimestamp > Date.now()) return;
+
+      const actuales = miembro.roles.cache.filter((r) => r.id !== guild.id && r.id !== ROL_MUTE);
+      const devolver = dato.roles.filter((id) => guild.roles.cache.get(id)?.editable);
+      await miembro.roles.set([...new Set([...actuales.keys(), ...devolver])]);
+      await olvidarMute(userId);
+    }).catch((e) => console.error("[Mutes]", e.message));
+  }
+}
+
 // Nunca acorta un mute que ya esté activo
 async function silenciar(miembro, minutos, motivo) {
   const hasta = Math.max(Date.now() + minutos * 60000, miembro.communicationDisabledUntilTimestamp || 0);
   await miembro.disableCommunicationUntil(hasta, motivo.slice(0, 500));
+  await quitarRoles(miembro).catch((e) => console.error("[Roles]", e.message));
 }
 
 async function moderar(i) {
@@ -174,6 +233,7 @@ async function moderar(i) {
     if (comando === "ban") {
       await i.guild.members.ban(usuario.id, { reason: `${reason} | by ${i.user.tag}`.slice(0, 500) });
       acciones.push("Ban");
+      await olvidarMute(usuario.id).catch((e) => console.error("[Mutes]", e.message));
       total = await leerPuntos(usuario.id).catch(() => null);
     } else {
       if (comando === "mute") {
@@ -189,6 +249,7 @@ async function moderar(i) {
         if (total >= PUNTOS_BAN) {
           await i.guild.members.ban(usuario.id, { reason: `Reached ${total} points` });
           acciones.push("Ban (20 points)");
+          await olvidarMute(usuario.id).catch((e) => console.error("[Mutes]", e.message));
         } else {
           const alcanzada = SANCIONES.filter(([p]) => antes < p && total >= p).pop();
           if (alcanzada) {
@@ -333,6 +394,8 @@ client.once("ready", async () => {
   for (const guild of client.guilds.cache.values()) {
     await guild.commands.set(COMANDOS).catch(console.error);
   }
+  // Cada minuto revisa qué mutes ya terminaron
+  setInterval(() => revisarMutes().catch((e) => console.error("[Mutes]", e.message)), 60 * 1000);
 });
 
 // ── Web (lo llama Roblox) ──
@@ -419,6 +482,3 @@ function conectar() {
   });
 }
 conectar();
-
-
-
