@@ -60,7 +60,7 @@ const componentes = [
   caja([
     "**No compartas ni pidas información personal,** incluyendo fotos, nombres completos, direcciones, números de teléfono, correos, etc.",
     "**Las amenazas de hacerte daño o dañar a otros se toman en serio** y pueden resultar en un reporte a las autoridades correspondientes.",
-    "**Reporta a los Bloxburgers que rompan las reglas** usando **#❗discord-reports** o ejecutando el comando /report.",
+    "**Reporta a los Bloxburgers que rompan las reglas** usando <#1585658709374271556> o ejecutando el comando /report.",
     "**Los mensajes privados están fuera de nuestro control** y deben reportarse directamente a Discord. Sin embargo, los problemas graves como discurso de odio, amenazas, acoso o temas de seguridad aún pueden resultar en moderación si nos los reportas.",
   ]),
 ];
