@@ -225,11 +225,45 @@ const OPCION_USUARIO = opcion(6, "username", "User");
 const OPCION_RAZON = opcion(3, "reason", "Reason");
 const COMANDOS = [
   { name: "rules", description: "Publica las reglas del servidor", default_member_permissions: "8" },
+  { name: "moderations", description: "Publica la información de moderación", default_member_permissions: "8" },
   { name: "warn", description: "Give 1 point to a user", options: [OPCION_USUARIO, OPCION_RAZON] },
   { name: "mute", description: "Mute a user (+2 points)",
     options: [OPCION_USUARIO, opcion(3, "time", "Example: 10m, 2h, 1d"), OPCION_RAZON] },
   { name: "ban", description: "Ban a user", options: [OPCION_USUARIO, OPCION_RAZON] },
 ];
+
+// ── Moderación ──
+const IMAGEN_MOD = path.join(__dirname, "moderations.png");
+
+async function enviarModeracion(canal) {
+  if (!fs.existsSync(IMAGEN_MOD)) throw new Error("Falta el archivo moderations.png junto a index.js");
+  const sistema = new ContainerBuilder()
+    .setAccentColor(0xda373c)
+    .addTextDisplayComponents(texto(
+      "Cuando recibes una infracción de moderación (advertencia, mute, etc.), se suman puntos a tu cuenta. Acumular puntos puede traer medidas de moderación adicionales.\n\n" +
+      "**Cómo se ganan puntos**\nAdvertencia = 1 punto\nMute = 2 puntos\n\n" +
+      "Las medidas aplicadas por llegar a un límite de puntos no suman puntos adicionales. Ten en cuenta que las faltas graves (como discurso de odio, amenazas, acoso o temas de seguridad) pueden saltarse pasos y terminar en un ban inmediato. El staff puede sumar puntos adicionales según la gravedad de tus acciones.\n\n" +
+      "Mira tus puntos aquí abajo 👇"
+    ))
+    .addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("mis_puntos").setLabel("Mis puntos").setEmoji("❗").setStyle(ButtonStyle.Danger)));
+
+  await canal.send({
+    components: [
+      new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL("attachment://moderations.png")),
+      texto(
+        "## 🚫 Moderación y sanciones\n" +
+        "Nuestro objetivo no es castigar a la gente, sino mantener el servidor funcionando sin problemas. El staff actuará cuando sea necesario para mantener una comunidad segura y organizada.\n\n" +
+        "Las decisiones de moderación quedan a criterio del staff y pueden variar según la situación. En casos más graves, se puede actuar sin advertencia previa. Intentar evadir la moderación (por ejemplo, saliendo y volviendo a entrar) traerá más sanciones."
+      ),
+      texto("## ⚠️ Sistema de puntos"),
+      sistema,
+    ],
+    files: [new AttachmentBuilder(IMAGEN_MOD, { name: "moderations.png" })],
+    flags: MessageFlags.IsComponentsV2,
+    allowedMentions: { parse: [] },
+  });
+}
 
 // ── Discord ──
 client.on("interactionCreate", async (i) => {
@@ -241,7 +275,18 @@ client.on("interactionCreate", async (i) => {
       return await i.editReply(`Reglas publicadas en <#${CANAL_REGLAS}>.`);
     }
     if (i.isChatInputCommand() && ["warn", "mute", "ban"].includes(i.commandName)) return await moderar(i);
+    if (i.isChatInputCommand() && i.commandName === "moderations") {
+      if (!i.memberPermissions?.has("Administrator")) return await i.reply({ content: "Solo administradores.", flags: MessageFlags.Ephemeral });
+      await i.deferReply({ flags: MessageFlags.Ephemeral });
+      await enviarModeracion(i.channel);
+      return await i.editReply("Mensaje de moderación publicado.");
+    }
     if (!i.isButton()) return;
+    if (i.customId === "mis_puntos") {
+      await i.deferReply({ flags: MessageFlags.Ephemeral });
+      const puntos = await leerPuntos(i.user.id);
+      return await i.editReply(`Tienes **${puntos}** puntos. Con ${PUNTOS_BAN} se aplica un ban.`);
+    }
 
     const tiene = (ids) => ids.some((id) => i.member.roles.cache.has(id));
     const [accion, userId] = i.customId.split(":");
