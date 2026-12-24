@@ -1,16 +1,14 @@
-// ModBot: moderación de Discord + puente con Roblox (registros y solicitudes de ban)
-const express = require("express");
+// ModBot: moderación de Discord
+const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const {
-  Client, Events, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, escapeMarkdown,
+  Client, Events, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
   AttachmentBuilder, ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, TextDisplayBuilder, MessageFlags,
 } = require("discord.js");
 
 const env = process.env;
-for (const n of ["DISCORD_TOKEN", "ROBLOX_API_KEY", "ROBLOX_UNIVERSE_ID", "CANAL_SOLICITUDES", "CANAL_REGISTRO", "SHARED_SECRET"]) {
-  if (!env[n]) { console.error(`Falta la variable de entorno ${n}`); process.exit(1); }
-}
+if (!env.DISCORD_TOKEN) { console.error("Falta la variable de entorno DISCORD_TOKEN"); process.exit(1); }
 
 const CANAL_REGLAS = "1585658709374271552";
 const CANAL_LOG_MOD = "1585706494941462619";
@@ -22,12 +20,6 @@ const ROL_ADMIN = "1585658708837408913";
 const ROL_OWNER = "1585658708837408916";
 const STAFF = [ROL_MOD, ROL_ADMIN, ROL_OWNER];
 const ALTOS = [ROL_ADMIN, ROL_OWNER];
-
-const ROLES = (env.ROLES_APROBADORES || "").split(",").map((s) => s.trim()).filter(Boolean);
-const CANAL_ACCIONES = env.CANAL_ACCIONES || "1560847732753702973";
-const CANAL_CHAT = env.CANAL_CHAT || "1560851695565672458";
-const ROL_REVISION = env.ROL_REVISION || "1460341508577427732";
-const ROL_ALERTA = env.ROL_ALERTA || "1562872203928670228";
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 const enviar = async (id, msg) => (await client.channels.fetch(id)).send(msg);
@@ -86,54 +78,39 @@ async function enviarReglas(canal) {
   });
 }
 
-// ── Roblox ──
-const U = env.ROBLOX_UNIVERSE_ID;
-const DS = `https://apis.roblox.com/datastores/v1/universes/${U}/standard-datastores/datastore/entries/entry`;
-async function rbx(url, opts = {}) {
-  return fetch(url, { ...opts, headers: { "x-api-key": env.ROBLOX_API_KEY, "content-type": "application/json" } });
-}
-const dsUrl = (store, key) => `${DS}?datastoreName=${store}&entryKey=${key}`;
-async function dsGet(store, key, porDefecto) {
-  const r = await rbx(dsUrl(store, key));
-  if (r.status === 404) return porDefecto;
-  if (!r.ok) throw new Error(`DataStore ${r.status}: ${await r.text()}`);
-  return r.json();
-}
-async function dsSet(store, key, value) {
-  const r = await rbx(dsUrl(store, key), { method: "POST", body: JSON.stringify(value) });
-  if (!r.ok) throw new Error(`DataStore ${r.status}: ${await r.text()}`);
-}
-async function anotar(userId, evento) {
-  try {
-    const lista = await dsGet("ModHistory_v1", userId, []);
-    lista.push({ ts: Date.now(), ...evento });
-    await dsSet("ModHistory_v1", userId, lista.slice(-500));
-  } catch (e) { console.error("[Hist]", e.message); }
-}
-async function registroBan(titulo, userId, username, reason, admin) {
-  await enviar(env.CANAL_REGISTRO, {
-    embeds: [blanco().setTitle(titulo).setDescription(`**${username}** (${userId})`)
-      .addFields({ name: "Reason", value: String(reason || "N/A").slice(0, 1000) }, { name: "Administrator", value: admin })
-      .setTimestamp()],
-  });
+// ── Datos (archivo local) ──
+const ARCHIVO = path.join(env.DATA_DIR || __dirname, "datos.json");
+// Si el archivo está dañado, el bot se detiene en vez de sobrescribirlo
+const datos = fs.existsSync(ARCHIVO) ? JSON.parse(fs.readFileSync(ARCHIVO, "utf8")) : {};
+
+function leerDato(tabla, clave, porDefecto) {
+  const valor = datos[tabla]?.[clave];
+  return valor === undefined ? porDefecto : structuredClone(valor);
 }
 
-// ── Puntos e historial de Discord ──
-const STORE_PUNTOS = "DiscordPoints_v1";
-const STORE_CASOS = "DiscordHistory_v1";
+function guardarDato(tabla, clave, valor) {
+  (datos[tabla] ||= {})[clave] = structuredClone(valor);
+  // Se escribe en un temporal y se renombra para no dejar el archivo a medias
+  fs.writeFileSync(`${ARCHIVO}.tmp`, JSON.stringify(datos));
+  fs.renameSync(`${ARCHIVO}.tmp`, ARCHIVO);
+}
+
+// ── Puntos e historial ──
+const STORE_PUNTOS = "puntos";
+const STORE_CASOS = "casos";
 const PUNTOS_BAN = 20;
 // puntos necesarios -> minutos de mute
 const SANCIONES = [[3, 10], [6, 20], [9, 180], [12, 240], [15, 300], [18, 360]];
 const MAX_MUTE = 28 * 24 * 60;
 
-const leerPuntos = async (userId) => Number(await dsGet(STORE_PUNTOS, userId, 0)) || 0;
-const leerCasos = (userId) => dsGet(STORE_CASOS, userId, []);
+const leerPuntos = (userId) => Number(leerDato(STORE_PUNTOS, userId, 0)) || 0;
+const leerCasos = (userId) => leerDato(STORE_CASOS, userId, []);
 
-async function guardarCaso(userId, tipo, razon, mod, puntos = 0) {
-  const casos = await leerCasos(userId);
+function guardarCaso(userId, tipo, razon, mod, puntos = 0) {
+  const casos = leerCasos(userId);
   const id = Date.now().toString(36);
   casos.push({ id, ts: Date.now(), tipo, razon, modId: mod.id, mod: mod.username, puntos });
-  await dsSet(STORE_CASOS, userId, casos.slice(-200));
+  guardarDato(STORE_CASOS, userId, casos.slice(-200));
   return id;
 }
 
@@ -159,53 +136,36 @@ const textoPuntos = (n) => (n === 1 ? "1 punto" : `${n} puntos`);
 
 // ── Roles de muteados ──
 const ROL_MUTE = "1585658708833079382";
-const STORE_MUTES = "DiscordMutes_v1";
-let mutes = null; // { userId: { guildId, roles } }
-let guardado = Promise.resolve();
-
-async function cargarMutes() {
-  if (mutes) return mutes;
-  const datos = await dsGet(STORE_MUTES, "activos", {});
-  mutes = mutes || datos;
-  return mutes;
-}
-
-function guardarMutes() {
-  guardado = guardado.catch(() => {}).then(() => dsSet(STORE_MUTES, "activos", mutes));
-  return guardado;
-}
+const mutes = leerDato("mutes", "activos", {}); // { userId: { guildId, roles } }
+const guardarMutes = () => guardarDato("mutes", "activos", mutes);
 
 async function quitarRoles(miembro) {
-  await cargarMutes();
   // Solo se quitan los roles que el bot puede manejar (no Booster, roles de bots ni superiores al suyo)
   const quitables = miembro.roles.cache.filter((r) => r.id !== miembro.guild.id && r.id !== ROL_MUTE && r.editable);
   const previos = mutes[miembro.id]?.roles || [];
   mutes[miembro.id] = { guildId: miembro.guild.id, roles: [...new Set([...previos, ...quitables.keys()])] };
-  await guardarMutes(); // primero se guardan, después se quitan
+  guardarMutes(); // primero se guardan, después se quitan
 
   const fijos = miembro.roles.cache.filter((r) => r.id !== miembro.guild.id && !r.editable);
   await miembro.roles.set([...new Set([...fijos.keys(), ROL_MUTE])]);
 }
 
-async function olvidarMute(userId) {
-  await cargarMutes();
+function olvidarMute(userId) {
   if (!mutes[userId]) return;
   delete mutes[userId];
-  await guardarMutes();
+  guardarMutes();
 }
 
 async function devolverRoles(miembro) {
-  await cargarMutes();
   const dato = mutes[miembro.id];
   const actuales = miembro.roles.cache.filter((r) => r.id !== miembro.guild.id && r.id !== ROL_MUTE);
   const devolver = (dato?.roles || []).filter((id) => miembro.guild.roles.cache.get(id)?.editable);
   await miembro.roles.set([...new Set([...actuales.keys(), ...devolver])]);
-  await olvidarMute(miembro.id);
+  olvidarMute(miembro.id);
 }
 
 // Devuelve los roles cuando el mute termina (o si alguien lo quita a mano)
 async function revisarMutes() {
-  await cargarMutes();
   for (const userId of Object.keys(mutes)) {
     await enCola(userId, async () => {
       const dato = mutes[userId];
@@ -292,10 +252,10 @@ async function sancionar(i) {
     }
 
     try {
-      const antes = await leerPuntos(usuario.id);
+      const antes = leerPuntos(usuario.id);
       total = antes + sumados;
       if (sumados) {
-        await dsSet(STORE_PUNTOS, usuario.id, total);
+        guardarDato(STORE_PUNTOS, usuario.id, total);
         if (total >= PUNTOS_BAN) autoBan = true;
         else autoMute = SANCIONES.filter(([p]) => antes < p && total >= p).pop()?.[1] || 0;
       }
@@ -312,7 +272,7 @@ async function sancionar(i) {
       dm = await mandarDM(usuario, aviso(`Has sido **baneado**.${estado}`));
       await i.guild.members.ban(usuario.id, { reason: `${reason} | by ${i.user.tag}`.slice(0, 500) });
       acciones.push(autoBan ? `Ban (${PUNTOS_BAN} puntos)` : "Ban");
-      await olvidarMute(usuario.id).catch((e) => console.error("[Mutes]", e.message));
+      try { olvidarMute(usuario.id); } catch (e) { console.error("[Mutes]", e.message); }
     } else {
       if (autoMute) {
         try {
@@ -329,8 +289,10 @@ async function sancionar(i) {
       dm = await mandarDM(usuario, aviso(lineas.join("\n") + `\nPuntos sumados: **${sumados}**${estado}`));
     }
 
-    const casoId = await guardarCaso(usuario.id, tipo === "mute" ? `mute ${formatoDuracion(minutos)}` : tipo, reason, i.user, sumados)
-      .catch((e) => { console.error("[Casos]", e.message); return "sin guardar"; });
+    let casoId = "sin guardar";
+    try {
+      casoId = guardarCaso(usuario.id, tipo === "mute" ? `mute ${formatoDuracion(minutos)}` : tipo, reason, i.user, sumados);
+    } catch (e) { console.error("[Casos]", e.message); }
 
     const publico =
       tipo === "ban" ? `🔨 <@${usuario.id}> ha sido baneado.`
@@ -354,12 +316,12 @@ async function unwarn(i) {
   const cantidad = i.options.getInteger("amount", true);
   const reason = i.options.getString("reason") || "Sin especificar";
   await enCola(usuario.id, async () => {
-    const antes = await leerPuntos(usuario.id);
+    const antes = leerPuntos(usuario.id);
     const quitados = Math.min(cantidad, antes);
     if (!quitados) return i.editReply("Ese usuario no tiene puntos.");
     const total = antes - quitados;
-    await dsSet(STORE_PUNTOS, usuario.id, total);
-    await guardarCaso(usuario.id, "unwarn", reason, i.user, -quitados).catch((e) => console.error("[Casos]", e.message));
+    guardarDato(STORE_PUNTOS, usuario.id, total);
+    try { guardarCaso(usuario.id, "unwarn", reason, i.user, -quitados); } catch (e) { console.error("[Casos]", e.message); }
 
     const dm = await mandarDM(usuario, `🔹 Se te han quitado **${textoPuntos(quitados)}** en ${i.guild.name}. Ahora tienes **${total}**.`);
     const publico = `${quitados === 1 ? "Se ha quitado 1 punto" : `Se han quitado ${quitados} puntos`} a <@${usuario.id}>.`;
@@ -385,7 +347,7 @@ async function unmute(i) {
   await enCola(usuario.id, async () => {
     await miembro.disableCommunicationUntil(null, `Unmute by ${i.user.tag}`);
     await devolverRoles(miembro);
-    await guardarCaso(usuario.id, "unmute", "N/A", i.user).catch((e) => console.error("[Casos]", e.message));
+    try { guardarCaso(usuario.id, "unmute", "N/A", i.user); } catch (e) { console.error("[Casos]", e.message); }
     const registrado = await registrar(i, "/unmute", [["Usuario", datosUsuario(usuario)]]);
     await terminar(i, `Mute retirado a <@${usuario.id}>.`, registrado);
   });
@@ -399,8 +361,8 @@ async function unban(i) {
 
   await enCola(usuario.id, async () => {
     await i.guild.bans.remove(usuario.id, `${reason} | by ${i.user.tag}`.slice(0, 500));
-    await guardarCaso(usuario.id, "unban", reason, i.user).catch((e) => console.error("[Casos]", e.message));
-    const puntos = await leerPuntos(usuario.id).catch(() => 0);
+    try { guardarCaso(usuario.id, "unban", reason, i.user); } catch (e) { console.error("[Casos]", e.message); }
+    const puntos = leerPuntos(usuario.id);
     const registrado = await registrar(i, "/unban", [["Usuario", datosUsuario(usuario)], ["Razón", reason]]);
     const alerta = puntos >= PUNTOS_BAN - 1 ? ` Tiene ${puntos} puntos: usa /unwarn o el próximo warn lo volverá a banear.` : "";
     await terminar(i, `<@${usuario.id}> fue desbaneado.`, registrado, alerta);
@@ -411,10 +373,10 @@ async function unban(i) {
 async function whois(i) {
   const usuario = i.options.getUser("username", true);
   const pagina = i.options.getInteger("page") || 1;
-  const [miembro, puntos, casos, ban] = await Promise.all([
+  const puntos = leerPuntos(usuario.id);
+  const casos = leerCasos(usuario.id);
+  const [miembro, ban] = await Promise.all([
     i.guild.members.fetch({ user: usuario.id, force: true }).catch(() => null),
-    leerPuntos(usuario.id),
-    leerCasos(usuario.id),
     i.guild.bans.fetch(usuario.id).catch(() => null),
   ]);
 
@@ -449,7 +411,7 @@ async function note(i) {
   const usuario = i.options.getUser("username", true);
   const nota = i.options.getString("text", true).slice(0, 900);
   await enCola(usuario.id, async () => {
-    const id = await guardarCaso(usuario.id, "nota", nota, i.user);
+    const id = guardarCaso(usuario.id, "nota", nota, i.user);
     const registrado = await registrar(i, "/note", [["Usuario", datosUsuario(usuario)], ["Nota", nota], ["Caso", id]]);
     await terminar(i, `Nota guardada para <@${usuario.id}>.`, registrado);
   });
@@ -459,16 +421,16 @@ async function delcase(i) {
   const usuario = i.options.getUser("username", true);
   const id = i.options.getString("id", true).trim();
   await enCola(usuario.id, async () => {
-    const casos = await leerCasos(usuario.id);
+    const casos = leerCasos(usuario.id);
     const caso = casos.find((c) => c.id === id);
     if (!caso) return i.editReply("No encontré ese caso. Mira el ID en /whois.");
 
-    let total = await leerPuntos(usuario.id);
+    let total = leerPuntos(usuario.id);
     if (caso.puntos) {
       total = Math.max(0, total - caso.puntos);
-      await dsSet(STORE_PUNTOS, usuario.id, total);
+      guardarDato(STORE_PUNTOS, usuario.id, total);
     }
-    await dsSet(STORE_CASOS, usuario.id, casos.filter((c) => c !== caso));
+    guardarDato(STORE_CASOS, usuario.id, casos.filter((c) => c !== caso));
     const registrado = await registrar(i, "/delcase", [
       ["Usuario", datosUsuario(usuario)], ["Caso borrado", `${caso.id} (${caso.tipo}) puesto por ${caso.mod}`],
       ["Razón original", caso.razon], ["Puntos ahora", total],
@@ -616,7 +578,7 @@ async function enviarModeracion(canal) {
 }
 
 // ── Discord ──
-client.on("interactionCreate", async (i) => {
+client.on(Events.InteractionCreate, async (i) => {
   try {
     if (i.isChatInputCommand()) {
       if (i.commandName === "rules" || i.commandName === "moderations") {
@@ -634,44 +596,10 @@ client.on("interactionCreate", async (i) => {
       return await comando.run(i);
     }
 
-    if (!i.isButton()) return;
-    if (i.customId === "mis_puntos") {
+    if (i.isButton() && i.customId === "mis_puntos") {
       await i.deferReply({ flags: oculto });
-      const puntos = await leerPuntos(i.user.id);
-      return await i.editReply(`Tienes **${puntos}** puntos. Con ${PUNTOS_BAN} se aplica un ban.`);
+      return await i.editReply(`Tienes **${leerPuntos(i.user.id)}** puntos. Con ${PUNTOS_BAN} se aplica un ban.`);
     }
-
-    const tiene = (ids) => ids.some((id) => i.member.roles.cache.has(id));
-    const [accion, userId] = i.customId.split(":");
-
-    if (accion === "reviewed") {
-      if (!tiene([ROL_REVISION, ...ROLES])) return await i.reply({ content: "No tienes permiso.", flags: oculto });
-      return await i.update({ components: [new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId("reviewed_done").setLabel(`Reviewed by ${i.user.username}`)
-          .setStyle(ButtonStyle.Success).setDisabled(true))] });
-    }
-    if (accion !== "approve" && accion !== "deny") return;
-    if (!tiene(ROLES)) return await i.reply({ content: "No tienes permiso.", flags: oculto });
-    await i.deferUpdate();
-
-    const original = i.message.embeds[0];
-    const campo = (n) => original.fields.find((f) => f.name === n)?.value || "N/A";
-    const aprobado = accion === "approve";
-    if (aprobado) {
-      const reason = campo("Reason");
-      await dsSet("PermBans_v1", userId, { reason, bannedBy: campo("Requested by"), approvedBy: i.user.tag });
-      const r = await rbx(`https://apis.roblox.com/messaging-service/v1/universes/${U}/topics/ModAction`, {
-        method: "POST", body: JSON.stringify({ message: JSON.stringify({ action: "ban", userId: Number(userId), reason }) }),
-      }).catch(() => null);
-      if (!r?.ok) console.error("No se pudo avisar al juego (el ban sí quedó guardado)");
-      await anotar(userId, { tipo: "ban", razon: reason, mod: i.user.tag, modId: i.user.id });
-      await registroBan("User Banned.", userId, campo("Username"), reason, `<@${i.user.id}>`);
-    }
-    await i.editReply({
-      embeds: [EmbedBuilder.from(original).setTitle(`Request Ban: ${aprobado ? "APPROVED" : "REJECTED"}`)
-        .addFields({ name: aprobado ? "Approved by" : "Rejected by", value: `<@${i.user.id}>` })],
-      components: [],
-    });
   } catch (e) {
     console.error(e);
     const aviso = { content: "Error: " + e.message, flags: oculto };
@@ -690,77 +618,25 @@ client.once(Events.ClientReady, async () => {
   setInterval(() => revisarMutes().catch((e) => console.error("[Mutes]", e.message)), 60 * 1000);
 });
 
-// ── Web (lo llama Roblox) ──
-const app = express();
-app.use(express.json());
-app.get("/", (_q, res) => res.send("ModBot activo"));
-app.use((req, res, next) =>
-  req.get("x-secret") !== env.SHARED_SECRET ? res.status(401).json({ error: "no autorizado" }) : next()
-);
-const ruta = (url, fn) => app.post(url, async (req, res) => {
-  try { await fn(req.body || {}); res.json({ ok: true }); }
-  catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
-});
+// ── Web (para que el hosting vea el servicio activo) ──
+http.createServer((_q, res) => res.end("ModBot activo"))
+  .listen(env.PORT || 3000, () => console.log("Servidor web listo"));
 
-ruta("/requestban", async ({ userId, username, reason, requestedBy, requestedById }) => {
-  if (!Number.isInteger(userId) || !username) throw new Error("datos inválidos");
-  await enviar(env.CANAL_SOLICITUDES, {
-    content: ROLES.map((id) => `<@&${id}>`).join(" "),
-    embeds: [blanco().setTitle("Request Ban").addFields(
-      { name: "Username", value: String(username), inline: true },
-      { name: "UserID", value: String(userId), inline: true },
-      { name: "Reason", value: String(reason || "N/A").slice(0, 1000) },
-      { name: "Requested by", value: `${requestedBy || "?"} (${requestedById || "?"})` }
-    ).setTimestamp()],
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`approve:${userId}`).setLabel("Approve").setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId(`deny:${userId}`).setLabel("Disapprove").setStyle(ButtonStyle.Danger))],
-    allowedMentions: { roles: ROLES },
-  });
-});
-
-ruta("/log", async ({ type, userId, username, reason, admin, adminId }) => {
-  if (type !== "ban" && type !== "unban") throw new Error("tipo inválido");
-  if (Number.isInteger(userId)) await anotar(userId, { tipo: type, razon: reason || "N/A", mod: admin || "?", modId: adminId || null });
-  await registroBan(type === "ban" ? "User Banned." : "User UnBanned.", userId, username, reason, `${admin || "?"} (${adminId || "?"}) [in-game]`);
-});
-
-ruta("/action", async ({ type, userId, username, reason, moderator, moderatorId }) => {
-  const titulos = { kick: "Kick", serverban: "Server Ban", unserverban: "Server Unban", unban: "Unban", tp: "Teleport",
-    level: "Level Changed", slot: "Slot Changed", tpall: "Teleport All", tpmove: "Teleport Player", shutdown: "Server Shutdown" };
-  if (!titulos[type] || !Number.isInteger(userId)) throw new Error("datos inválidos");
-  if (type === "kick" || type === "serverban") await anotar(userId, { tipo: type, razon: reason || "N/A", mod: moderator || "?", modId: moderatorId || null });
-  const alerta = ["level", "slot", "tpall", "tpmove", "shutdown"].includes(type);
-  const embed = blanco().setTitle(titulos[type]).setDescription(`**${username}** (${userId})`)
-    .addFields({ name: "Moderator", value: `${moderator || "?"} (${moderatorId || "?"})` }).setTimestamp();
-  if (alerta || (type !== "tp" && type !== "unserverban"))
-    embed.addFields({ name: alerta ? "Details" : "Reason", value: String(reason || "N/A").slice(0, 1000) });
-  const msg = { embeds: [embed] };
-  if (alerta) Object.assign(msg, { content: `<@&${ROL_ALERTA}>`, allowedMentions: { roles: [ROL_ALERTA] } });
-  else if (type !== "tp") Object.assign(msg, {
-    content: `<@&${ROL_REVISION}>`, allowedMentions: { roles: [ROL_REVISION] },
-    components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("reviewed").setLabel("Reviewed").setStyle(ButtonStyle.Success))],
-  });
-  await enviar(CANAL_ACCIONES, msg);
-});
-
-ruta("/chat", async ({ messages }) => {
-  const lineas = (Array.isArray(messages) ? messages.slice(0, 100) : []).map((m) =>
-    `**${escapeMarkdown(String(m.name || "?"))}** (${m.userId}) [Rank ${m.rank}]: ${escapeMarkdown(String(m.text || "").slice(0, 200))}`);
-  let bloque = "";
-  const mandar = () => bloque && enviar(CANAL_CHAT, { embeds: [blanco().setDescription(bloque)], allowedMentions: { parse: [] } });
-  for (const l of lineas) {
-    if (bloque.length + l.length > 3800) { await mandar(); bloque = ""; }
-    bloque += l + "\n";
+// ── Diagnóstico: comprueba si Discord acepta el token y la IP del servidor ──
+async function diagnosticar() {
+  try {
+    const respuesta = await fetch("https://discord.com/api/v10/gateway/bot", {
+      headers: { authorization: `Bot ${env.DISCORD_TOKEN}` },
+      signal: AbortSignal.timeout(15000),
+    });
+    const cuerpo = await respuesta.text();
+    console.log("[Diag] Estado:", respuesta.status);
+    console.log("[Diag] Reintentar en (segundos):", respuesta.headers.get("retry-after"));
+    console.log("[Diag] Respuesta:", cuerpo.slice(0, 400));
+  } catch (error) {
+    console.log("[Diag] No se pudo contactar a Discord:", error.message);
   }
-  await mandar();
-});
-
-// El juego todavía llama estas rutas; se aceptan sin hacer nada
-ruta("/online", async () => {});
-ruta("/powers", async () => {});
-
-app.listen(env.PORT || 3000, () => console.log("Servidor web listo"));
+}
 
 // ── Conexión ──
 process.on("unhandledRejection", (e) => console.error("[Error]", e));
@@ -773,4 +649,4 @@ function conectar() {
     setTimeout(conectar, 15 * 60 * 1000);
   });
 }
-conectar();
+diagnosticar().then(conectar);
