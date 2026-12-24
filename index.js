@@ -78,10 +78,26 @@ async function enviarReglas(canal) {
   });
 }
 
-// ── Datos (archivo local) ──
+// ── Datos (MongoDB si existe MONGODB_URI; si no, archivo local) ──
 const ARCHIVO = path.join(env.DATA_DIR || __dirname, "datos.json");
 // Si el archivo está dañado, el bot se detiene en vez de sobrescribirlo
-const datos = fs.existsSync(ARCHIVO) ? JSON.parse(fs.readFileSync(ARCHIVO, "utf8")) : {};
+const datos = !env.MONGODB_URI && fs.existsSync(ARCHIVO) ? JSON.parse(fs.readFileSync(ARCHIVO, "utf8")) : {};
+let coleccion = null;
+let escritura = Promise.resolve(); // las escrituras van en orden, una tras otra
+
+async function cargarDatos() {
+  if (env.MONGODB_URI) {
+    const { MongoClient } = require("mongodb");
+    const mongo = new MongoClient(env.MONGODB_URI);
+    await mongo.connect();
+    coleccion = mongo.db("modbot").collection("datos");
+    for await (const doc of coleccion.find()) (datos[doc.tabla] ||= {})[doc.clave] = doc.valor;
+    console.log("Datos cargados desde MongoDB");
+  } else {
+    console.warn("Sin MONGODB_URI: los datos se guardan en un archivo local");
+  }
+  Object.assign(mutes, leerDato("mutes", "activos", {}));
+}
 
 function leerDato(tabla, clave, porDefecto) {
   const valor = datos[tabla]?.[clave];
@@ -90,6 +106,13 @@ function leerDato(tabla, clave, porDefecto) {
 
 function guardarDato(tabla, clave, valor) {
   (datos[tabla] ||= {})[clave] = structuredClone(valor);
+  if (coleccion) {
+    const copia = structuredClone(valor);
+    escritura = escritura
+      .then(() => coleccion.updateOne({ _id: `${tabla}:${clave}` }, { $set: { tabla, clave, valor: copia } }, { upsert: true }))
+      .catch((e) => console.error("[Base de datos]", e.message));
+    return;
+  }
   // Se escribe en un temporal y se renombra para no dejar el archivo a medias
   fs.writeFileSync(`${ARCHIVO}.tmp`, JSON.stringify(datos));
   fs.renameSync(`${ARCHIVO}.tmp`, ARCHIVO);
@@ -136,7 +159,7 @@ const textoPuntos = (n) => (n === 1 ? "1 punto" : `${n} puntos`);
 
 // ── Roles de muteados ──
 const ROL_MUTE = "1585658708833079382";
-const mutes = leerDato("mutes", "activos", {}); // { userId: { guildId, roles } }
+const mutes = {}; // { userId: { guildId, roles } } (se llena en cargarDatos)
 const guardarMutes = () => guardarDato("mutes", "activos", mutes);
 
 async function quitarRoles(miembro) {
@@ -708,6 +731,7 @@ async function elegirColor(i) {
 
 // ── Discord ──
 client.on(Events.InteractionCreate, async (i) => {
+  console.log("[Interacción]", i.customId ?? i.commandName, Date.now() - i.createdTimestamp, "ms");
   try {
     if (i.isChatInputCommand()) {
       if (["rules", "moderations", "levels"].includes(i.commandName)) {
@@ -786,4 +810,11 @@ function conectar() {
     setTimeout(conectar, 15 * 60 * 1000);
   });
 }
-diagnosticar().then(conectar);
+// Antes de apagarse, termina de guardar lo pendiente
+process.on("SIGTERM", () => escritura.finally(() => process.exit(0)));
+
+// Si no se pueden cargar los datos, el bot no arranca (para no trabajar con datos vacíos)
+cargarDatos()
+  .then(diagnosticar)
+  .then(conectar)
+  .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
