@@ -1,4 +1,4 @@
-// ModBot: comando /rules + puente con Roblox (registros y solicitudes de ban)
+// ModBot: comandos /rules /warn /mute /ban + puente con Roblox (registros y solicitudes de ban)
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
@@ -103,6 +103,134 @@ async function registroBan(titulo, userId, username, reason, admin) {
   });
 }
 
+// ── Puntos ──
+const CANAL_LOG_MOD = "1585658709886111964";
+const ROLES_MOD = ["1585658708837408913", "1585658708837408916", "1585658708837408910", "1585658708837408909"];
+const STORE_PUNTOS = "DiscordPoints_v1";
+const PUNTOS_BAN = 20;
+// puntos necesarios -> minutos de mute
+const SANCIONES = [[3, 10], [6, 20], [9, 180], [12, 240], [15, 300], [18, 360]];
+const MAX_MUTE = 28 * 24 * 60;
+
+async function leerPuntos(userId) {
+  const r = await rbx(dsUrl(STORE_PUNTOS, userId));
+  if (r.status === 404) return 0;
+  if (!r.ok) throw new Error(`DataStore ${r.status}: ${await r.text()}`);
+  return Number(await r.json()) || 0;
+}
+
+// Evita que dos comandos al mismo usuario se pisen
+const colas = new Map();
+function enCola(userId, tarea) {
+  const turno = (colas.get(userId) || Promise.resolve()).catch(() => {}).then(tarea);
+  colas.set(userId, turno);
+  return turno;
+}
+
+function leerDuracion(valor) {
+  const partes = /^(\d+)\s*([mhd])$/i.exec(valor.trim());
+  if (!partes) return null;
+  const minutos = Number(partes[1]) * { m: 1, h: 60, d: 1440 }[partes[2].toLowerCase()];
+  return minutos > 0 && minutos <= MAX_MUTE ? minutos : null;
+}
+
+const formatoDuracion = (min) =>
+  min % 1440 === 0 ? `${min / 1440}d` : min % 60 === 0 ? `${min / 60}h` : `${min}m`;
+
+// Nunca acorta un mute que ya esté activo
+async function silenciar(miembro, minutos, motivo) {
+  const hasta = Math.max(Date.now() + minutos * 60000, miembro.communicationDisabledUntilTimestamp || 0);
+  await miembro.disableCommunicationUntil(hasta, motivo.slice(0, 500));
+}
+
+async function moderar(i) {
+  if (!ROLES_MOD.some((id) => i.member.roles.cache.has(id)))
+    return i.reply({ content: "You don't have permission.", flags: MessageFlags.Ephemeral });
+  await i.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const comando = i.commandName;
+  const usuario = i.options.getUser("username", true);
+  const reason = i.options.getString("reason", true).slice(0, 1000);
+  const miembro = await i.guild.members.fetch(usuario.id).catch(() => null);
+
+  if (usuario.id === i.user.id || usuario.bot) return i.editReply("You can't moderate that user.");
+  if (!miembro && comando !== "ban") return i.editReply("That user is not in the server.");
+  if (miembro && i.guild.ownerId !== i.user.id && miembro.roles.highest.position >= i.member.roles.highest.position)
+    return i.editReply("That user has an equal or higher role than you.");
+  if (miembro && (comando === "ban" ? !miembro.bannable : !miembro.moderatable))
+    return i.editReply("I can't moderate that user. Check my role position and permissions.");
+
+  let minutos = 0;
+  if (comando === "mute") {
+    minutos = leerDuracion(i.options.getString("time", true));
+    if (!minutos) return i.editReply("Invalid time. Use 10m, 2h or 1d (max 28d).");
+  }
+
+  await enCola(usuario.id, async () => {
+    const acciones = [];
+    let sumados = 0;
+    let total = null;
+
+    if (comando === "ban") {
+      await i.guild.members.ban(usuario.id, { reason: `${reason} | by ${i.user.tag}`.slice(0, 500) });
+      acciones.push("Ban");
+      total = await leerPuntos(usuario.id).catch(() => null);
+    } else {
+      if (comando === "mute") {
+        await silenciar(miembro, minutos, reason);
+        acciones.push(`Mute ${formatoDuracion(minutos)}`);
+      }
+      sumados = comando === "mute" ? 2 : 1;
+      try {
+        const antes = await leerPuntos(usuario.id);
+        total = antes + sumados;
+        await dsSet(STORE_PUNTOS, usuario.id, total);
+
+        if (total >= PUNTOS_BAN) {
+          await i.guild.members.ban(usuario.id, { reason: `Reached ${total} points` });
+          acciones.push("Ban (20 points)");
+        } else {
+          const alcanzada = SANCIONES.filter(([p]) => antes < p && total >= p).pop();
+          if (alcanzada) {
+            await silenciar(miembro, alcanzada[1], `Reached ${total} points`);
+            acciones.push(`Auto mute ${formatoDuracion(alcanzada[1])}`);
+          }
+        }
+      } catch (e) {
+        console.error("[Puntos]", e.message);
+        acciones.push("ERROR: check points and sanction manually");
+      }
+    }
+
+    const resumen = acciones.join(" + ") || "Warning";
+    const puntos = total === null ? "Unknown" : `+${sumados} (total: ${total})`;
+    const registrado = await enviar(CANAL_LOG_MOD, {
+      embeds: [blanco().setTitle(`/${comando}`).addFields(
+        { name: "User", value: `<@${usuario.id}> (${usuario.username}, ${usuario.id})` },
+        { name: "Moderator", value: `<@${i.user.id}> (${i.user.username})` },
+        { name: "Reason", value: reason },
+        { name: "Points", value: puntos, inline: true },
+        { name: "Action", value: resumen, inline: true },
+        { name: "Used in", value: `<#${i.channelId}>`, inline: true }
+      ).setTimestamp()],
+      allowedMentions: { parse: [] },
+    }).then(() => true).catch((e) => { console.error("[Log]", e.message); return false; });
+
+    await i.editReply(`${resumen} → <@${usuario.id}>. Points: ${puntos}.${registrado ? "" : " (Could not send the log.)"}`);
+  });
+}
+
+const opcion = (type, name, description) => ({ type, name, description, required: true });
+const OPCION_USUARIO = opcion(6, "username", "User");
+const OPCION_RAZON = opcion(3, "reason", "Reason");
+const COMANDOS = [
+  { name: "rules", description: "Publica las reglas del servidor", default_member_permissions: "8" },
+  { name: "warn", description: "Give 1 point to a user", options: [OPCION_USUARIO, OPCION_RAZON] },
+  { name: "mute", description: "Mute a user (+2 points)",
+    options: [OPCION_USUARIO, opcion(3, "time", "Example: 10m, 2h, 1d"), OPCION_RAZON] },
+  { name: "ban", description: "Ban a user", options: [OPCION_USUARIO, OPCION_RAZON] },
+];
+
 // ── Discord ──
 client.on("interactionCreate", async (i) => {
   try {
@@ -112,6 +240,7 @@ client.on("interactionCreate", async (i) => {
       await enviarReglas(await client.channels.fetch(CANAL_REGLAS));
       return await i.editReply(`Reglas publicadas en <#${CANAL_REGLAS}>.`);
     }
+    if (i.isChatInputCommand() && ["warn", "mute", "ban"].includes(i.commandName)) return await moderar(i);
     if (!i.isButton()) return;
 
     const tiene = (ids) => ids.some((id) => i.member.roles.cache.has(id));
@@ -154,12 +283,10 @@ client.on("interactionCreate", async (i) => {
 
 client.once("ready", async () => {
   console.log(`Bot conectado como ${client.user.tag}`);
-  // .set() reemplaza la lista: borra todos los comandos viejos y deja solo /rules
+  // .set() reemplaza la lista de comandos por la de COMANDOS
   await client.application.commands.set([]).catch(console.error);
   for (const guild of client.guilds.cache.values()) {
-    await guild.commands.set([
-      { name: "rules", description: "Publica las reglas del servidor", default_member_permissions: "8" },
-    ]).catch(console.error);
+    await guild.commands.set(COMANDOS).catch(console.error);
   }
 });
 
@@ -235,10 +362,15 @@ ruta("/powers", async () => {});
 
 app.listen(env.PORT || 3000, () => console.log("Servidor web listo"));
 
-// ── Conexión (con diagnóstico) ──
+// ── Conexión ──
+process.on("unhandledRejection", (e) => console.error("[Error]", e));
 client.on("error", (e) => console.error("[Discord]", e));
 client.on("shardDisconnect", (e) => console.error("[Desconectado] código", e.code));
-fetch("https://discord.com/api/v10/gateway/bot", { headers: { Authorization: `Bot ${env.DISCORD_TOKEN}` } })
-  .then((r) => console.log("[Prueba Discord] estado", r.status))
-  .catch((e) => console.error("[Prueba Discord]", e.message));
-client.login(env.DISCORD_TOKEN).catch((e) => console.error("[Login]", e));
+
+function conectar() {
+  client.login(env.DISCORD_TOKEN).catch((e) => {
+    console.error("[Login]", e.message);
+    setTimeout(conectar, 15 * 60 * 1000);
+  });
+}
+conectar();
