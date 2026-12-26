@@ -21,6 +21,10 @@ const ROL_ADMIN = "1585658708837408913";
 const ROL_OWNER = "1585658708837408916";
 const STAFF = [ROL_MOD, ROL_ADMIN, ROL_OWNER];
 const ALTOS = [ROL_ADMIN, ROL_OWNER];
+const ROL_POST = "1585658708837408908";
+const ROL_AVISO_POST = "1585658708661244018";
+// El dueño del servidor y el rol Owner pueden usar y aprobar todo
+const esOwner = (miembro) => miembro.id === miembro.guild?.ownerId || miembro.roles.cache.has(ROL_OWNER);
 
 // MessageContent es un intent privilegiado: actívalo en el Developer Portal (Bot > Privileged Gateway Intents)
 const client = new Client({
@@ -245,7 +249,7 @@ async function terminar(i, mensaje, registrado, extra = "") {
 // Revisa que el staff pueda actuar sobre ese usuario
 function problema(i, usuario, miembro) {
   if (usuario.id === i.user.id || usuario.bot) return "No puedes moderar a ese usuario.";
-  if (miembro && i.guild.ownerId !== i.user.id && miembro.roles.highest.position >= i.member.roles.highest.position)
+  if (miembro && !esOwner(i.member) && miembro.roles.highest.position >= i.member.roles.highest.position)
     return "Ese usuario tiene un rol igual o superior al tuyo.";
   return null;
 }
@@ -571,7 +575,7 @@ const guardarTicket = (userId, ticket) => guardarDato("tickets", userId, ticket)
 const buscarTicket = (canalId) => Object.entries(datos.tickets || {}).find(([, t]) => t?.canal === canalId)?.[0];
 const colaTicket = (userId, tarea) => enCola(`ticket:${userId}`, tarea);
 const nivelTicket = (miembro) =>
-  miembro.roles.cache.has(ROL_MANAGER) ? 3
+  esOwner(miembro) || miembro.roles.cache.has(ROL_MANAGER) ? 3
   : miembro.roles.cache.has(ROL_TICKET_ADMIN) ? 2
   : miembro.roles.cache.has(ROL_SOPORTE) ? 1 : 0;
 
@@ -777,9 +781,8 @@ async function closerequest(i) {
   await colaTicket(userId, async () => {
     const ticket = leerTicket(userId);
     if (!ticket) return i.editReply("Este ticket ya está cerrado.");
-    if (ticket.estado !== "abierto") return i.editReply("Ya hay una solicitud de cierre pendiente.");
-
     const nivel = nivelTicket(i.member);
+    if (nivel < 3 && ticket.estado !== "abierto") return i.editReply("Ya hay una solicitud de cierre pendiente.");
     if (nivel === 3) { // un manager no necesita aprobación
       await finalizarTicket(userId, i.channel);
       return i.editReply("Ticket cerrado.");
@@ -824,6 +827,24 @@ async function ticketembed(i) {
   await i.editReply("Panel de tickets publicado.");
 }
 
+// ── /post ──
+async function post(i) {
+  const titulo = i.options.getString("titulo", true);
+  const link = i.options.getString("link", true).trim();
+  if (!/^https?:\/\/\S+\.\S+$/i.test(link) || link.length > 512)
+    return i.editReply("El enlace no es válido. Debe empezar con https:// y no tener espacios.");
+
+  const mensaje = await i.channel.send({
+    content: `<@&${ROL_AVISO_POST}>`, // la etiqueta solo notifica fuera del embed
+    embeds: [new EmbedBuilder().setColor(0x87ceeb)
+      .setTitle(titulo.toLocaleUpperCase("es"))
+      .setDescription(link)],
+    allowedMentions: { roles: [ROL_AVISO_POST] },
+  });
+  await mensaje.react("❕").catch((e) => console.error("[Post]", e.message));
+  await i.editReply("Post publicado.");
+}
+
 // ── Comandos ──
 const opcion = (type, name, description, extra = {}) => ({ type, name, description, required: true, ...extra });
 const USUARIO = opcion(6, "username", "Usuario");
@@ -850,6 +871,8 @@ const COMANDOS_MOD = {
   slowmode: { roles: STAFF, run: slowmode, description: "Modo lento en este canal", options: [opcion(3, "time", "off, 10s, 5m, 1h")] },
   closeall: { roles: ALTOS, run: cambiarCanales, description: "Cerrar los canales" },
   openall: { roles: ALTOS, run: cambiarCanales, description: "Abrir los canales" },
+  post: { roles: [ROL_POST], run: post, description: "Publica el enlace de un post en este canal",
+    options: [opcion(3, "titulo", "Escribe un título genial", { max_length: 200 }), opcion(3, "link", "Enlace del post que creaste")] },
   ticketembed: { roles: ALTOS, run: ticketembed, description: "Publica el panel de tickets en este canal" },
   closerequest: { roles: [ROL_SOPORTE, ROL_TICKET_ADMIN, ROL_MANAGER], run: closerequest, description: "Solicitar el cierre de este ticket" },
 };
@@ -1032,7 +1055,7 @@ client.on(Events.InteractionCreate, async (i) => {
   try {
     if (i.isChatInputCommand()) {
       if (["rules", "moderations", "levels"].includes(i.commandName)) {
-        if (!i.memberPermissions?.has("Administrator")) return await i.reply({ content: "Solo administradores.", flags: oculto });
+        if (!i.memberPermissions?.has("Administrator") && !esOwner(i.member)) return await i.reply({ content: "Solo administradores.", flags: oculto });
         await i.deferReply({ flags: oculto });
         if (i.commandName === "rules") await enviarReglas(await client.channels.fetch(CANAL_REGLAS));
         else if (i.commandName === "moderations") await enviarModeracion(i.channel);
@@ -1041,7 +1064,7 @@ client.on(Events.InteractionCreate, async (i) => {
       }
       const comando = COMANDOS_MOD[i.commandName];
       if (!comando) return;
-      if (!comando.roles.some((id) => i.member.roles.cache.has(id)))
+      if (!esOwner(i.member) && !comando.roles.some((id) => i.member.roles.cache.has(id)))
         return await i.reply({ content: "No tienes permiso.", flags: oculto });
       await i.deferReply({ flags: oculto });
       return await comando.run(i);
@@ -1140,3 +1163,4 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
+
