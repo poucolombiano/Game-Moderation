@@ -225,8 +225,24 @@ async function silenciar(miembro, minutos, motivo) {
 }
 
 // ── Avisos ──
-const mandarDM = (usuario, content) =>
-  usuario.send({ content, allowedMentions: { parse: [] } }).then(() => true).catch(() => false);
+// Acepta un texto simple o un mensaje ya armado
+const mandarDM = (usuario, mensaje) =>
+  usuario.send(typeof mensaje === "string" ? { content: mensaje, allowedMentions: { parse: [] } } : mensaje)
+    .then(() => true)
+    .catch((e) => { console.error("[DM]", e.message); return false; });
+
+// Aviso de sanción con encabezado (si falta la imagen, se envía igual, sin ella)
+const IMAGEN_SANCION = path.join(__dirname, "sancion.png");
+function mensajeSancion(contenido) {
+  const mensaje = { components: [texto(contenido)], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+  if (fs.existsSync(IMAGEN_SANCION)) {
+    mensaje.components.unshift(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL("attachment://sancion.png")));
+    mensaje.files = [new AttachmentBuilder(IMAGEN_SANCION, { name: "sancion.png" })];
+  } else {
+    console.warn("[Sanción] Falta el archivo sancion.png junto a index.js");
+  }
+  return mensaje;
+}
 
 // Registro en el canal de logs, etiquetando a Admin y Owner
 function registrar(i, titulo, campos) {
@@ -303,7 +319,7 @@ async function sancionar(i) {
       acciones.push("ERROR: revisa puntos y sanción a mano");
     }
 
-    const aviso = (lineas) => `🔹 **Aviso de moderación de ${i.guild.name}**\n${lineas}\n**Razón:** ${reason}\n-# Si crees que es un error, contáctanos: ${LINK_CONTACTO}`;
+    const aviso = (lineas) => mensajeSancion(`🔹 **Aviso de moderación de ${i.guild.name}**\n${lineas}\n**Razón:** ${reason}\n-# Si crees que es un error, contáctanos: ${LINK_CONTACTO}`);
     const estado = total === null ? "" : `\nPuntos totales: **${total}**`;
 
     if (tipo === "ban" || autoBan) {
