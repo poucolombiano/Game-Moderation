@@ -5,6 +5,7 @@ const path = require("path");
 const {
   Client, Events, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
   AttachmentBuilder, StringSelectMenuBuilder, ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, TextDisplayBuilder, MessageFlags,
+  ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, PermissionFlagsBits, Partials,
 } = require("discord.js");
 
 const env = process.env;
@@ -21,7 +22,14 @@ const ROL_OWNER = "1585658708837408916";
 const STAFF = [ROL_MOD, ROL_ADMIN, ROL_OWNER];
 const ALTOS = [ROL_ADMIN, ROL_OWNER];
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+// MessageContent es un intent privilegiado: actívalo en el Developer Portal (Bot > Privileged Gateway Intents)
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent, GatewayIntentBits.DirectMessages,
+  ],
+  partials: [Partials.Channel], // necesario para recibir DMs
+});
 const enviar = async (id, msg) => (await client.channels.fetch(id)).send(msg);
 const blanco = () => new EmbedBuilder().setColor(0xffffff);
 const oculto = MessageFlags.Ephemeral;
@@ -529,6 +537,305 @@ async function cambiarCanales(i) {
   await terminar(i, resultados.join("\n"), registrado);
 }
 
+// ── Tickets ──
+const CATEGORIA_TICKETS = "1585658709374271555";
+const ROL_SOPORTE = "1585658708833079383";
+const ROL_TICKET_ADMIN = "1585658708833079384";
+const ROL_MANAGER = "1585658708837408916";
+const IMAGEN_TICKET = path.join(__dirname, "TicketEncabezado.png");
+const CANAL_SUGERENCIAS = "https://discord.com/channels/1442882285891489824/1460672648945336425";
+const CANAL_APELAR_PUNTOS = "https://discord.com/channels/1442882285891489824/1460675408688054399";
+const MAX_ARCHIVO = 10 * 1024 * 1024;
+
+// "roles" = quién puede ver el canal; "rol" = a quién se etiqueta
+const TIPOS = {
+  soporte: {
+    nombre: "Departamento de soporte", emoji: "❔", rol: ROL_SOPORTE,
+    roles: [ROL_SOPORTE, ROL_TICKET_ADMIN, ROL_MANAGER],
+    descripcion: "Preguntas, ayuda general y reportes de jugadores",
+  },
+  admin: {
+    nombre: "Departamento administrativo", emoji: "📔", rol: ROL_TICKET_ADMIN,
+    roles: [ROL_TICKET_ADMIN, ROL_MANAGER],
+    descripcion: "Baneos del Vecindario, reportes de moderadores y apelaciones",
+  },
+  manager: {
+    nombre: "Departamento de managers", emoji: "🛠️", rol: ROL_MANAGER,
+    roles: [ROL_MANAGER],
+    descripcion: "Asuntos graves, abuso de autoridad y reportes de administradores",
+  },
+};
+
+const leerTicket = (userId) => leerDato("tickets", userId, null);
+const guardarTicket = (userId, ticket) => guardarDato("tickets", userId, ticket);
+const buscarTicket = (canalId) => Object.entries(datos.tickets || {}).find(([, t]) => t?.canal === canalId)?.[0];
+const colaTicket = (userId, tarea) => enCola(`ticket:${userId}`, tarea);
+const nivelTicket = (miembro) =>
+  miembro.roles.cache.has(ROL_MANAGER) ? 3
+  : miembro.roles.cache.has(ROL_TICKET_ADMIN) ? 2
+  : miembro.roles.cache.has(ROL_SOPORTE) ? 1 : 0;
+
+// Panel público
+function panelTickets() {
+  const embed = (color, lineas) => new EmbedBuilder().setColor(color).setDescription(lineas.join("\n"));
+  return {
+    embeds: [
+      embed(0x55acee, [
+        "# 🎫 Centro de tickets",
+        "¿Necesitas ayuda? Elige el departamento que mejor se adapte a tu situación en el menú de abajo. Te atenderemos por **mensaje directo**.",
+        "",
+        "### ❔ Departamento de soporte",
+        "• Preguntas generales o solicitudes de asistencia.",
+        "• Orientación sobre el juego o el servidor de Discord.",
+        "• Consultas que no correspondan a otra categoría.",
+        "",
+        "**👥 Reportes de jugadores** *(se abren en soporte)*",
+        "• Jugadores dentro del Vecindario.",
+        "• Comportamientos injustos, inapropiados o abusivos en el juego o en Discord.",
+        "• Errores, fallos o jugadores que se aprovechan de ellos (hackers).",
+        "• Problemas técnicos del servidor de Discord.",
+        "",
+        "### 📔 Departamento administrativo",
+        "• Apelar un baneo **dentro del Vecindario** (en el juego).",
+        "• Asuntos que el equipo de soporte no pueda resolver.",
+        "• Reportar a un moderador o moderador junior, o pedir una revisión administrativa.",
+        "• Problemas con el sistema de apelaciones.",
+        "-# Estos tickets solo los ven los supervisores. La persona denunciada no recibe ninguna notificación.",
+        "",
+        "### 🛠️ Departamento de managers",
+        "Contacto directo con la dirección para asuntos graves:",
+        "• Decisiones de moderación injustas que requieran otra revisión.",
+        "• Conductas indebidas o abuso de autoridad de un miembro del personal.",
+        "• Casos que requieran una revisión imparcial o de mayor autoridad.",
+        "• Reportes relacionados con administradores.",
+      ]),
+      embed(0xda373c, [
+        "### 🚫 No abras tickets para esto",
+        `• **Sugerencias para el juego:** envíalas en [este canal](${CANAL_SUGERENCIAS}).`,
+        "• **Solicitudes para ser moderador:** la administración los selecciona directamente.",
+        "• **Avatares inapropiados (+18):** repórtalos a Roblox. Si además hay mala conducta dentro del juego, abre un ticket.",
+        `• **Baneos de Discord:** no se pueden apelar. Los **puntos** sí: hazlo en [este canal](${CANAL_APELAR_PUNTOS}) cuando tengan al menos 30 días.`,
+      ]),
+      embed(0xfee75c, [
+        "### ⚠️ Importante",
+        "• Elige la categoría correcta para que tu solicitud llegue al equipo indicado.",
+        "• Nuestro equipo ayuda dentro del ámbito de sus responsabilidades.",
+        "• No se tolerará el trato irrespetuoso, ofensivo o abusivo hacia el personal.",
+        "• Todos los reportes se tratan con seriedad, discreción y confidencialidad.",
+      ]),
+    ],
+    components: [menuTickets()],
+    allowedMentions: { parse: [] },
+  };
+}
+
+const menuTickets = () =>
+  new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId("ticket_tipo")
+      .setPlaceholder("📩 Elige un departamento para abrir un ticket")
+      .addOptions(Object.entries(TIPOS).map(([value, t]) => ({
+        value, label: t.nombre, emoji: t.emoji, description: t.descripcion,
+      })))
+  );
+
+function formulario(tipo) {
+  const campo = (id, label, style, max, required = true) =>
+    new ActionRowBuilder().addComponents(
+      new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(style).setMaxLength(max).setRequired(required));
+  return new ModalBuilder()
+    .setCustomId(`ticket_form:${tipo}`)
+    .setTitle(TIPOS[tipo].nombre)
+    .addComponents(
+      campo("usuario", "Tu usuario de Discord y Roblox", TextInputStyle.Short, 100),
+      campo("suceso", "Cuéntanos qué sucedió", TextInputStyle.Paragraph, 1000),
+      campo("extra", "¿Algo más que deberíamos saber?", TextInputStyle.Paragraph, 1000, false),
+    );
+}
+
+// Encabezado que ven tanto el usuario (en su DM) como el staff (en el canal)
+const encabezado = (mencion) => ({
+  components: [
+    new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL("attachment://TicketEncabezado.png")),
+    texto(
+      `> 🔹 **¡Hej! ${mencion}, gracias por contactar al departamento de soporte. Asegúrate de proporcionar toda la información necesaria en este canal para que nuestro equipo pueda ayudarte lo antes posible.**`
+    ),
+    texto("-# El miembro del personal que te atiende permanecerá en el anonimato. ¡No te preocupes, estás hablando con una persona real!"),
+  ],
+  files: [new AttachmentBuilder(IMAGEN_TICKET, { name: "TicketEncabezado.png" })],
+  flags: MessageFlags.IsComponentsV2,
+});
+
+async function crearTicket(i, tipo) {
+  const info = TIPOS[tipo];
+  const userId = i.user.id;
+  await colaTicket(userId, async () => {
+    if (leerTicket(userId)) return i.editReply("Ya tienes un ticket abierto. Escríbeme por DM para continuar.");
+    if (!fs.existsSync(IMAGEN_TICKET)) throw new Error("Falta el archivo TicketEncabezado.png junto a index.js");
+
+    const { ViewChannel, SendMessages, ReadMessageHistory, AttachFiles, EmbedLinks, AddReactions } = PermissionFlagsBits;
+    const permisos = [ViewChannel, SendMessages, ReadMessageHistory, AttachFiles, EmbedLinks, AddReactions];
+    const canal = await i.guild.channels.create({
+      name: `${tipo}-${i.user.username}`.slice(0, 90),
+      type: ChannelType.GuildText,
+      parent: CATEGORIA_TICKETS,
+      permissionOverwrites: [
+        { id: i.guild.roles.everyone.id, deny: [ViewChannel] },
+        ...info.roles.map((id) => ({ id, allow: permisos })),
+        { id: client.user.id, allow: permisos },
+      ],
+    });
+
+    try {
+      try {
+        await i.user.send({ ...encabezado(`<@${userId}>`), allowedMentions: { parse: [] } });
+      } catch (e) {
+        if (e.code !== 50007) throw e; // 50007 = DMs cerrados
+        await canal.delete("No se pudo enviar el DM");
+        return i.editReply("No pude enviarte un DM. Activa los mensajes directos de este servidor e inténtalo de nuevo.");
+      }
+
+      await canal.send({ ...encabezado(`<@&${info.rol}>`), allowedMentions: { roles: [info.rol] } });
+      const campos = [
+        ["Usuario de Discord y Roblox", i.fields.getTextInputValue("usuario")],
+        ["¿Qué sucedió?", i.fields.getTextInputValue("suceso")],
+        ["¿Algo más?", i.fields.getTextInputValue("extra") || "Nada más."],
+      ];
+      await canal.send({
+        embeds: [blanco()
+          .setTitle(`${info.emoji} ${info.nombre}`)
+          .setDescription(`> **${i.user.username}** / ${userId}`)
+          .addFields(campos.map(([name, value]) => ({ name, value })))
+          .setFooter({ text: "Lo que escribas aquí se envía al usuario. Empieza con // para una nota interna." })
+          .setTimestamp()],
+      });
+      guardarTicket(userId, { canal: canal.id, tipo, estado: "abierto" });
+    } catch (e) {
+      await canal.delete("Error al crear el ticket").catch(() => {});
+      throw e;
+    }
+    await i.editReply("✅ Tu ticket fue creado. Revisa tus mensajes directos para continuar.");
+  });
+}
+
+// Envía un mensaje al otro lado, con sus archivos
+async function reenviar(destino, mensaje, cabecera, color) {
+  const archivos = [...mensaje.attachments.values()];
+  const texto = `${cabecera}\n\n${mensaje.content}`.trim();
+  const embeds = [];
+  for (let n = 0; n < texto.length; n += 4096) {
+    embeds.push(new EmbedBuilder().setColor(color).setDescription(texto.slice(n, n + 4096)));
+  }
+  const base = { embeds, allowedMentions: { parse: [] } };
+  const pesados = archivos.filter((a) => a.size > MAX_ARCHIVO);
+  const ligeros = archivos.filter((a) => a.size <= MAX_ARCHIVO);
+  const enlaces = (lista) => lista.map((a) => a.url).join("\n") || undefined;
+  try {
+    await destino.send({ ...base, content: enlaces(pesados), files: ligeros.map((a) => ({ attachment: a.url, name: a.name })) });
+  } catch (e) {
+    if (e.code !== 40005) throw e; // 40005 = archivos demasiado grandes
+    await destino.send({ ...base, content: enlaces(archivos) });
+  }
+}
+
+async function mensajeTicket(m) {
+  if (m.author.bot || m.system) return;
+  const porDM = !m.guildId;
+  const userId = porDM ? m.author.id : buscarTicket(m.channelId);
+  if (!userId) return;
+  if (!porDM && m.content.startsWith("//")) return; // nota interna
+
+  await colaTicket(userId, async () => {
+    const ticket = leerTicket(userId);
+    const avisar = (t) => m.reply({ content: t, allowedMentions: { parse: [] } });
+    if (!ticket) {
+      if (porDM) await avisar(`No tienes un ticket abierto. Puedes abrir uno aquí: ${LINK_CONTACTO}`);
+      return;
+    }
+    if (ticket.estado !== "abierto") return avisar("⏳ Este ticket está en proceso de cierre, así que tu mensaje no se envió.");
+    if (!m.content && !m.attachments.size) return avisar("⚠️ Solo puedo enviar texto y archivos (no stickers ni reenvíos).");
+
+    try {
+      if (porDM) {
+        const canal = await client.channels.fetch(ticket.canal);
+        await reenviar(canal, m, `> **${m.author.username}** / ${m.author.id}`, 0x55acee);
+      } else {
+        const usuario = await client.users.fetch(userId);
+        await reenviar(usuario, m, "> **Miembro anónimo del personal**", 0xffffff);
+        await m.react("✅").catch(() => {});
+      }
+    } catch (e) {
+      console.error("[Ticket]", e.message);
+      await avisar("❌ No se pudo entregar el mensaje.");
+    }
+  });
+}
+
+// ── Cierre ──
+async function finalizarTicket(userId, canal) {
+  guardarTicket(userId, null);
+  const dm = await client.users.fetch(userId).then((u) => u.send({
+    embeds: [new EmbedBuilder().setColor(0x57f287)
+      .setTitle("✅ ¡Tu ticket ha sido cerrado!")
+      .setDescription("Gracias por confiar en el equipo del Vecindario de Pou. Si vuelves a necesitarnos, aquí estaremos. 💙\n\n**¡Ten un lindo día o noche!** 🌙")],
+  })).then(() => true).catch(() => false);
+  await canal.send(`🔒 Ticket cerrado.${dm ? "" : " (El usuario no recibió el DM.)"}`);
+  await canal.setName(`cerrado-${canal.name}`.slice(0, 90)).catch((e) => console.error("[Ticket]", e.message));
+}
+
+async function closerequest(i) {
+  const userId = buscarTicket(i.channelId);
+  if (!userId) return i.editReply("Usa este comando dentro de un ticket abierto.");
+  await colaTicket(userId, async () => {
+    const ticket = leerTicket(userId);
+    if (!ticket) return i.editReply("Este ticket ya está cerrado.");
+    if (ticket.estado !== "abierto") return i.editReply("Ya hay una solicitud de cierre pendiente.");
+
+    const nivel = nivelTicket(i.member);
+    if (nivel === 3) { // un manager no necesita aprobación
+      await finalizarTicket(userId, i.channel);
+      return i.editReply("Ticket cerrado.");
+    }
+
+    const aprueba = nivel === 2 ? ROL_MANAGER : ROL_TICKET_ADMIN;
+    guardarTicket(userId, { ...ticket, estado: "pendiente", nivel });
+    await i.channel.send({
+      content: `<@&${aprueba}>`,
+      embeds: [blanco().setTitle("🔒 Solicitud de cierre")
+        .setDescription(`<@${i.user.id}> pide cerrar este ticket. Mientras se revisa, no se enviarán mensajes.`)],
+      components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId("cierre_ok").setLabel("Aprobar cierre").setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId("cierre_no").setLabel("Rechazar").setStyle(ButtonStyle.Secondary))],
+      allowedMentions: { roles: [aprueba] },
+    });
+    await i.editReply("Solicitud de cierre enviada.");
+  });
+}
+
+async function resolverCierre(i) {
+  const userId = buscarTicket(i.channelId);
+  if (!userId) return i.editReply("Este ticket ya está cerrado.");
+  await colaTicket(userId, async () => {
+    const ticket = leerTicket(userId);
+    if (ticket?.estado !== "pendiente") return i.editReply("No hay ninguna solicitud pendiente.");
+    if (nivelTicket(i.member) <= ticket.nivel) return i.editReply("No tienes permiso para resolver esta solicitud.");
+
+    await i.message.edit({ components: [] }).catch(() => {});
+    if (i.customId === "cierre_ok") {
+      await finalizarTicket(userId, i.channel);
+      return i.editReply("Cierre aprobado.");
+    }
+    guardarTicket(userId, { canal: ticket.canal, tipo: ticket.tipo, estado: "abierto" });
+    await i.channel.send(`↩️ <@${i.user.id}> rechazó el cierre. El ticket sigue abierto.`);
+    await i.editReply("Cierre rechazado.");
+  });
+}
+
+async function ticketembed(i) {
+  await i.channel.send(panelTickets());
+  await i.editReply("Panel de tickets publicado.");
+}
+
 // ── Comandos ──
 const opcion = (type, name, description, extra = {}) => ({ type, name, description, required: true, ...extra });
 const USUARIO = opcion(6, "username", "Usuario");
@@ -555,6 +862,8 @@ const COMANDOS_MOD = {
   slowmode: { roles: STAFF, run: slowmode, description: "Modo lento en este canal", options: [opcion(3, "time", "off, 10s, 5m, 1h")] },
   closeall: { roles: ALTOS, run: cambiarCanales, description: "Cerrar los canales" },
   openall: { roles: ALTOS, run: cambiarCanales, description: "Abrir los canales" },
+  ticketembed: { roles: ALTOS, run: ticketembed, description: "Publica el panel de tickets en este canal" },
+  closerequest: { roles: [ROL_SOPORTE, ROL_TICKET_ADMIN, ROL_MANAGER], run: closerequest, description: "Solicitar el cierre de este ticket" },
 };
 
 const COMANDOS = [
@@ -750,6 +1059,23 @@ client.on(Events.InteractionCreate, async (i) => {
       return await comando.run(i);
     }
 
+    if (i.isStringSelectMenu() && i.customId === "ticket_tipo") {
+      if (leerTicket(i.user.id)) await i.reply({ content: "Ya tienes un ticket abierto. Escríbeme por DM para continuar.", flags: oculto });
+      else await i.showModal(formulario(i.values[0]));
+      // Reinicia el menú para poder volver a elegir la misma opción
+      return void i.message.edit({ components: [menuTickets()] }).catch(() => {});
+    }
+
+    if (i.isModalSubmit() && i.customId.startsWith("ticket_form:")) {
+      await i.deferReply({ flags: oculto });
+      return await crearTicket(i, i.customId.split(":")[1]);
+    }
+
+    if (i.isButton() && ["cierre_ok", "cierre_no"].includes(i.customId)) {
+      await i.deferReply({ flags: oculto });
+      return await resolverCierre(i);
+    }
+
     if (i.isStringSelectMenu() && i.customId === "color") {
       await i.deferReply({ flags: oculto });
       // Reinicia el menú para poder volver a elegir la misma opción
@@ -766,6 +1092,14 @@ client.on(Events.InteractionCreate, async (i) => {
     const aviso = { content: "Error: " + e.message, flags: oculto };
     await (i.deferred || i.replied ? i.followUp(aviso) : i.reply(aviso)).catch(() => {});
   }
+});
+
+client.on(Events.MessageCreate, (m) => mensajeTicket(m).catch((e) => console.error("[Ticket]", e.message)));
+
+// Si alguien borra el canal a mano, el ticket queda cerrado
+client.on(Events.ChannelDelete, (canal) => {
+  const userId = buscarTicket(canal.id);
+  if (userId) guardarTicket(userId, null);
 });
 
 client.once(Events.ClientReady, async () => {
@@ -818,3 +1152,4 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
+
