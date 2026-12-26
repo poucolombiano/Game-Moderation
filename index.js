@@ -136,7 +136,10 @@ const STORE_PUNTOS = "puntos";
 const STORE_CASOS = "casos";
 const PUNTOS_BAN = 20;
 // puntos necesarios -> minutos de mute
-const SANCIONES = [[3, 10], [6, 20], [9, 180], [12, 240], [15, 300], [18, 360]];
+const SANCIONES = [
+  [1, 10], [2, 20], [3, 30], [4, 40], [5, 60], [6, 180], [7, 240], [8, 360], [9, 480], [10, 600],
+  [11, 660], [12, 720], [13, 780], [14, 840], [15, 900], [16, 960], [17, 1020], [18, 1080], [19, 1140],
+];
 const MAX_MUTE = 28 * 24 * 60;
 
 const leerPuntos = (userId) => Number(leerDato(STORE_PUNTOS, userId, 0)) || 0;
