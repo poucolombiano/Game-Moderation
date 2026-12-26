@@ -35,7 +35,8 @@ const client = new Client({
   partials: [Partials.Channel], // necesario para recibir DMs
 });
 const enviar = async (id, msg) => (await client.channels.fetch(id)).send(msg);
-const blanco = () => new EmbedBuilder().setColor(0xffffff);
+const CELESTE = 0x87ceeb; // color de todos los embeds
+const celeste = () => new EmbedBuilder().setColor(CELESTE);
 const oculto = MessageFlags.Ephemeral;
 
 // ── Reglas ──
@@ -228,7 +229,7 @@ const mandarDM = (usuario, content) =>
 function registrar(i, titulo, campos) {
   return enviar(CANAL_LOG_MOD, {
     content: ALTOS.map((id) => `<@&${id}>`).join(" "),
-    embeds: [blanco().setTitle(titulo).addFields(
+    embeds: [celeste().setTitle(titulo).addFields(
       ...campos.map(([name, value]) => ({ name, value: String(value).slice(0, 1024) })),
       { name: "Staff", value: `<@${i.user.id}> (${i.user.username})` },
       { name: "Usado en", value: `<#${i.channelId}>` }
@@ -426,7 +427,7 @@ async function whois(i) {
   const roles = miembro?.roles.cache.filter((r) => r.id !== i.guild.id).map((r) => `<@&${r.id}>`).join(" ");
 
   await i.editReply({
-    embeds: [blanco()
+    embeds: [celeste()
       .setTitle(`${usuario.username} (${usuario.id})`)
       .setThumbnail(usuario.displayAvatarURL())
       .setDescription(lista.join("\n") || "Sin moderaciones registradas.")
@@ -547,6 +548,7 @@ const ROL_SOPORTE = "1585658708833079383";
 const ROL_TICKET_ADMIN = "1585658708833079384";
 const ROL_MANAGER = "1585658708837408916";
 const IMAGEN_TICKET = path.join(__dirname, "TicketEncabezado.png");
+const IMAGEN_CERRADO = path.join(__dirname, "TicketCerrado.png");
 const CANAL_SUGERENCIAS = "https://discord.com/channels/1585658708661244017/1585658709520949266";
 const CANAL_APELAR_PUNTOS = "https://discord.com/channels/1585658708661244017/1585658709374271556";
 const MAX_ARCHIVO = 10 * 1024 * 1024;
@@ -694,10 +696,11 @@ async function crearTicket(i, tipo) {
         ["¿Algo más?", i.fields.getTextInputValue("extra") || "Nada más."],
       ];
       await canal.send({
-        embeds: [blanco()
+        embeds: [celeste()
           .setTitle(`${info.emoji} ${info.nombre}`)
           .setDescription(`> **${i.user.username}** / ${userId}`)
-          .addFields(campos.map(([name, value]) => ({ name, value })))
+          // Cada respuesta va en su propia cajita
+          .addFields(campos.map(([name, value]) => ({ name, value: `\`\`\`\n${value.replace(/```/g, "'''")}\n\`\`\`` })))
           .setFooter({ text: "Lo que escribas aquí se envía al usuario. Empieza con // para una nota interna." })
           .setTimestamp()],
       });
@@ -711,12 +714,12 @@ async function crearTicket(i, tipo) {
 }
 
 // Envía un mensaje al otro lado, con sus archivos
-async function reenviar(destino, mensaje, cabecera, color) {
+async function reenviar(destino, mensaje, cabecera) {
   const archivos = [...mensaje.attachments.values()];
   const texto = `${cabecera}\n\n${mensaje.content}`.trim();
   const embeds = [];
   for (let n = 0; n < texto.length; n += 4096) {
-    embeds.push(new EmbedBuilder().setColor(color).setDescription(texto.slice(n, n + 4096)));
+    embeds.push(celeste().setDescription(texto.slice(n, n + 4096)));
   }
   const base = { embeds, allowedMentions: { parse: [] } };
   const pesados = archivos.filter((a) => a.size > MAX_ARCHIVO);
@@ -750,10 +753,10 @@ async function mensajeTicket(m) {
     try {
       if (porDM) {
         const canal = await client.channels.fetch(ticket.canal);
-        await reenviar(canal, m, `> **${m.author.username}** / ${m.author.id}`, 0x55acee);
+        await reenviar(canal, m, `> **${m.author.username}** / ${m.author.id}`);
       } else {
         const usuario = await client.users.fetch(userId);
-        await reenviar(usuario, m, "> **Miembro anónimo del personal**", 0xffffff);
+        await reenviar(usuario, m, "> **Miembro anónimo del personal**");
         await m.react("✅").catch(() => {});
       }
     } catch (e) {
@@ -764,13 +767,30 @@ async function mensajeTicket(m) {
 }
 
 // ── Cierre ──
+// Mensaje que recibe el usuario por DM al cerrarse su ticket
+function mensajeCierre(userId) {
+  const contenido = texto(
+    `🔹 **¡Hej! <@${userId}>**\n\n` +
+    `> **Gracias por contactar al departamento de soporte. Tu ticket ha sido cerrado, si tienes algún inconveniente con algo que sucedió en tu ticket, contacta a un administrador en un ticket administrativo por medio del canal: ${LINK_CONTACTO}**\n\n` +
+    "-# ¡Agradecemos mucho que se haya puesto en contacto con nosotros! ¡Ten un día amigable!"
+  );
+  const mensaje = { components: [contenido], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+  // Si falta la imagen, el aviso se envía igual, sin encabezado
+  if (fs.existsSync(IMAGEN_CERRADO)) {
+    mensaje.components.unshift(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL("attachment://TicketCerrado.png")));
+    mensaje.files = [new AttachmentBuilder(IMAGEN_CERRADO, { name: "TicketCerrado.png" })];
+  } else {
+    console.warn("[Ticket] Falta el archivo TicketCerrado.png junto a index.js");
+  }
+  return mensaje;
+}
+
 async function finalizarTicket(userId, canal) {
   guardarTicket(userId, null);
-  const dm = await client.users.fetch(userId).then((u) => u.send({
-    embeds: [new EmbedBuilder().setColor(0x57f287)
-      .setTitle("✅ ¡Tu ticket ha sido cerrado!")
-      .setDescription("Gracias por confiar en el equipo del Vecindario de Pou. Si vuelves a necesitarnos, aquí estaremos. 💙\n\n**¡Ten un lindo día o noche!** 🌙")],
-  })).then(() => true).catch(() => false);
+  const dm = await client.users.fetch(userId)
+    .then((u) => u.send(mensajeCierre(userId)))
+    .then(() => true)
+    .catch((e) => { console.error("[Ticket]", e.message); return false; });
   await canal.send(`🔒 Ticket cerrado.${dm ? "" : " (El usuario no recibió el DM.)"}`);
   await canal.setName(`cerrado-${canal.name}`.slice(0, 90)).catch((e) => console.error("[Ticket]", e.message));
 }
@@ -792,7 +812,7 @@ async function closerequest(i) {
     guardarTicket(userId, { ...ticket, estado: "pendiente", nivel });
     await i.channel.send({
       content: `<@&${aprueba}>`,
-      embeds: [blanco().setTitle("🔒 Solicitud de cierre")
+      embeds: [celeste().setTitle("🔒 Solicitud de cierre")
         .setDescription(`<@${i.user.id}> pide cerrar este ticket. Mientras se revisa, no se enviarán mensajes.`)],
       components: [new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId("cierre_ok").setLabel("Aprobar cierre").setStyle(ButtonStyle.Success),
@@ -836,7 +856,7 @@ async function post(i) {
 
   const mensaje = await i.channel.send({
     content: `<@&${ROL_AVISO_POST}>`, // la etiqueta solo notifica fuera del embed
-    embeds: [new EmbedBuilder().setColor(0x87ceeb)
+    embeds: [celeste()
       .setTitle(titulo.toLocaleUpperCase("es"))],
     allowedMentions: { roles: [ROL_AVISO_POST] },
   });
@@ -961,7 +981,6 @@ const COLORES = [
 
 const nivel = (n) => `<@&${NIVELES[n]}>`;
 const beneficio = (n, detalle) => `${nivel(n)}\n• ${detalle}`;
-const celeste = () => new EmbedBuilder().setColor(0x55acee);
 
 function textoNiveles() {
   return [
@@ -1164,4 +1183,3 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
-
