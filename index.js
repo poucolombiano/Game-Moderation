@@ -837,10 +837,11 @@ async function post(i) {
   const mensaje = await i.channel.send({
     content: `<@&${ROL_AVISO_POST}>`, // la etiqueta solo notifica fuera del embed
     embeds: [new EmbedBuilder().setColor(0x87ceeb)
-      .setTitle(titulo.toLocaleUpperCase("es"))
-      .setDescription(link)],
+      .setTitle(titulo.toLocaleUpperCase("es"))],
     allowedMentions: { roles: [ROL_AVISO_POST] },
   });
+  // El enlace va solo en otro mensaje para que Discord muestre la vista previa del video
+  await i.channel.send({ content: link, allowedMentions: { parse: [] } });
   await mensaje.react("❕").catch((e) => console.error("[Post]", e.message));
   await i.editReply("Post publicado.");
 }
