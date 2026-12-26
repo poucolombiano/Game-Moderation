@@ -543,8 +543,8 @@ const ROL_SOPORTE = "1585658708833079383";
 const ROL_TICKET_ADMIN = "1585658708833079384";
 const ROL_MANAGER = "1585658708837408916";
 const IMAGEN_TICKET = path.join(__dirname, "TicketEncabezado.png");
-const CANAL_SUGERENCIAS = "https://discord.com/channels/1442882285891489824/1460672648945336425";
-const CANAL_APELAR_PUNTOS = "https://discord.com/channels/1442882285891489824/1460675408688054399";
+const CANAL_SUGERENCIAS = "https://discord.com/channels/1585658708661244017/1585658709520949266";
+const CANAL_APELAR_PUNTOS = "https://discord.com/channels/1585658708661244017/1585658709374271556";
 const MAX_ARCHIVO = 10 * 1024 * 1024;
 
 // "roles" = quién puede ver el canal; "rol" = a quién se etiqueta
