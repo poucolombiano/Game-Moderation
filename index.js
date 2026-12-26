@@ -575,56 +575,44 @@ const nivelTicket = (miembro) =>
   : miembro.roles.cache.has(ROL_TICKET_ADMIN) ? 2
   : miembro.roles.cache.has(ROL_SOPORTE) ? 1 : 0;
 
-// Panel público
+// Panel público, con el mismo estilo que las reglas
 function panelTickets() {
-  const embed = (color, lineas) => new EmbedBuilder().setColor(color).setDescription(lineas.join("\n"));
   return {
-    embeds: [
-      embed(0x55acee, [
-        "# 🎫 Centro de tickets",
-        "¿Necesitas ayuda? Elige el departamento que mejor se adapte a tu situación en el menú de abajo. Te atenderemos por **mensaje directo**.",
-        "",
-        "### ❔ Departamento de soporte",
-        "• Preguntas generales o solicitudes de asistencia.",
-        "• Orientación sobre el juego o el servidor de Discord.",
-        "• Consultas que no correspondan a otra categoría.",
-        "",
-        "**👥 Reportes de jugadores** *(se abren en soporte)*",
-        "• Jugadores dentro del Vecindario.",
-        "• Comportamientos injustos, inapropiados o abusivos en el juego o en Discord.",
-        "• Errores, fallos o jugadores que se aprovechan de ellos (hackers).",
-        "• Problemas técnicos del servidor de Discord.",
-        "",
-        "### 📔 Departamento administrativo",
-        "• Apelar un baneo **dentro del Vecindario** (en el juego).",
-        "• Asuntos que el equipo de soporte no pueda resolver.",
-        "• Reportar a un moderador o moderador junior, o pedir una revisión administrativa.",
-        "• Problemas con el sistema de apelaciones.",
-        "-# Estos tickets solo los ven los supervisores. La persona denunciada no recibe ninguna notificación.",
-        "",
-        "### 🛠️ Departamento de managers",
-        "Contacto directo con la dirección para asuntos graves:",
-        "• Decisiones de moderación injustas que requieran otra revisión.",
-        "• Conductas indebidas o abuso de autoridad de un miembro del personal.",
-        "• Casos que requieran una revisión imparcial o de mayor autoridad.",
-        "• Reportes relacionados con administradores.",
+    components: [
+      texto(
+        "## 🎫 Centro de tickets\n" +
+          "### ¿Necesitas ayuda? Abre un ticket y nuestro equipo te atenderá por mensaje directo, de forma privada.\n" +
+          "-# Elige el departamento correcto en el menú de abajo para que tu solicitud llegue al equipo indicado."
+      ),
+      texto("### 🔹 Departamento de *soporte* ❔"),
+      caja([
+        "**Ayuda general.** Preguntas, asistencia y orientación sobre el juego o el servidor de Discord, y consultas que no correspondan a otra categoría.",
+        "**Reportes de jugadores.** Jugadores del Vecindario o comportamientos injustos, inapropiados o abusivos en el juego o en Discord.",
+        "**Fallos y hackers.** Reporta errores, jugadores que se aprovechan de ellos o problemas técnicos del servidor de Discord.",
       ]),
-      embed(0xda373c, [
-        "### 🚫 No abras tickets para esto",
-        `• **Sugerencias para el juego:** envíalas en [este canal](${CANAL_SUGERENCIAS}).`,
-        "• **Solicitudes para ser moderador:** la administración los selecciona directamente.",
-        "• **Avatares inapropiados (+18):** repórtalos a Roblox. Si además hay mala conducta dentro del juego, abre un ticket.",
-        `• **Baneos de Discord:** no se pueden apelar. Los **puntos** sí: hazlo en [este canal](${CANAL_APELAR_PUNTOS}) cuando tengan al menos 30 días.`,
+      texto("### 🔹 Departamento *administrativo* 📔"),
+      caja([
+        "**Baneos del Vecindario.** Apela un baneo dentro del juego o reporta problemas con el sistema de apelaciones.",
+        "**Casos sin resolver.** Asuntos que el equipo de soporte no pueda solucionar.",
+        "**Reportes de moderadores.** Reporta a un moderador o moderador junior. Solo lo verán los supervisores y la persona denunciada no será notificada.",
       ]),
-      embed(0xfee75c, [
-        "### ⚠️ Importante",
-        "• Elige la categoría correcta para que tu solicitud llegue al equipo indicado.",
-        "• Nuestro equipo ayuda dentro del ámbito de sus responsabilidades.",
-        "• No se tolerará el trato irrespetuoso, ofensivo o abusivo hacia el personal.",
-        "• Todos los reportes se tratan con seriedad, discreción y confidencialidad.",
+      texto("### 🔹 Departamento de *managers* 🛠️"),
+      caja([
+        "**Decisiones injustas.** Moderaciones que requieran una revisión adicional, imparcial o de mayor autoridad.",
+        "**Abuso de autoridad.** Conductas indebidas de un miembro del personal.",
+        "**Reportes de administradores.**",
       ]),
+      texto("### 🔹 Antes de abrir un ticket 🚫"),
+      caja([
+        `**Sugerencias para el juego:** envíalas en [este canal](${CANAL_SUGERENCIAS}).`,
+        "**Ser moderador:** la administración selecciona directamente a los moderadores.",
+        "**Avatares inapropiados (+18):** repórtalos a Roblox. Si además hay mala conducta en el juego, abre un ticket.",
+        `**Baneos de Discord:** no se pueden apelar. Los **puntos** sí, en [este canal](${CANAL_APELAR_PUNTOS}), cuando tengan al menos 30 días.`,
+        "**Respeta al personal.** No se tolerará el trato ofensivo o abusivo. Todos los reportes se tratan con seriedad y confidencialidad.",
+      ]),
+      menuTickets(),
     ],
-    components: [menuTickets()],
+    flags: MessageFlags.IsComponentsV2,
     allowedMentions: { parse: [] },
   };
 }
@@ -1063,7 +1051,7 @@ client.on(Events.InteractionCreate, async (i) => {
       if (leerTicket(i.user.id)) await i.reply({ content: "Ya tienes un ticket abierto. Escríbeme por DM para continuar.", flags: oculto });
       else await i.showModal(formulario(i.values[0]));
       // Reinicia el menú para poder volver a elegir la misma opción
-      return void i.message.edit({ components: [menuTickets()] }).catch(() => {});
+      return void i.message.edit(panelTickets()).catch(() => {});
     }
 
     if (i.isModalSubmit() && i.customId.startsWith("ticket_form:")) {
@@ -1152,4 +1140,3 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
-
