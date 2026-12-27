@@ -366,7 +366,8 @@ async function sancionar(i) {
     const publico =
       tipo === "ban" ? `🔨 <@${usuario.id}> ha sido baneado.`
       : `${sumados === 1 ? "Se ha añadido 1 punto" : `Se han añadido ${sumados} puntos`} a <@${usuario.id}>.` +
-        (autoBan ? " Ha sido baneado por acumulación de puntos." : "");
+        (autoBan ? " Ha sido baneado por acumulación de puntos." : "") +
+      `\n**Razón:** ${reason}`;
     await i.channel.send({ content: publico, allowedMentions: { parse: [] } }).catch((e) => console.error("[Publico]", e.message));
 
     const resumen = acciones.join(" + ") || "Advertencia";
@@ -394,7 +395,8 @@ async function unwarn(i) {
 
     const dm = await mandarDM(usuario, `🔹 Se te han quitado **${textoPuntos(quitados)}** en ${i.guild.name}. Ahora tienes **${total}**.`);
     const publico = `${quitados === 1 ? "Se ha quitado 1 punto" : `Se han quitado ${quitados} puntos`} a <@${usuario.id}>.`;
-    await i.channel.send({ content: publico, allowedMentions: { parse: [] } }).catch((e) => console.error("[Publico]", e.message));
+    const conRazon = i.options.getString("reason") ? `\n**Razón:** ${reason.slice(0, 900)}` : "";
+    await i.channel.send({ content: publico + conRazon, allowedMentions: { parse: [] } }).catch((e) => console.error("[Publico]", e.message));
 
     const registrado = await registrar(i, "/unwarn", [
       ["Usuario", datosUsuario(usuario)], ["Puntos", `-${quitados} (total: ${total})`],
