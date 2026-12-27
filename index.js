@@ -136,9 +136,9 @@ function guardarDato(tabla, clave, valor) {
 const STORE_PUNTOS = "puntos";
 const STORE_CASOS = "casos";
 const PUNTOS_BAN = 20;
-// puntos necesarios -> minutos de mute
+// puntos necesarios -> minutos de mute (con 1 y 2 puntos no hay mute)
 const SANCIONES = [
-  [1, 10], [2, 20], [3, 30], [4, 40], [5, 60], [6, 180], [7, 240], [8, 360], [9, 480], [10, 600],
+  [3, 30], [4, 40], [5, 60], [6, 180], [7, 240], [8, 360], [9, 480], [10, 600],
   [11, 660], [12, 720], [13, 780], [14, 840], [15, 900], [16, 960], [17, 1020], [18, 1080], [19, 1140],
 ];
 const MAX_MUTE = 28 * 24 * 60;
@@ -176,18 +176,26 @@ const textoPuntos = (n) => (n === 1 ? "1 punto" : `${n} puntos`);
 
 // ── Roles de muteados ──
 const ROL_MUTE = "1585658708833079382";
-const mutes = {}; // { userId: { guildId, roles } } (se llena en cargarDatos)
+const mutes = {}; // { userId: { guildId, roles, hasta, desde } } (se llena en cargarDatos)
 const guardarMutes = () => guardarDato("mutes", "activos", mutes);
 
-async function quitarRoles(miembro) {
+async function quitarRoles(miembro, hasta, motivo) {
   // Solo se quitan los roles que el bot puede manejar (no Booster, roles de bots ni superiores al suyo)
   const quitables = miembro.roles.cache.filter((r) => r.id !== miembro.guild.id && r.id !== ROL_MUTE && r.editable);
-  const previos = mutes[miembro.id]?.roles || [];
-  mutes[miembro.id] = { guildId: miembro.guild.id, roles: [...new Set([...previos, ...quitables.keys()])] };
+  const anterior = mutes[miembro.id];
+  const previos = anterior?.roles || [];
+  mutes[miembro.id] = { guildId: miembro.guild.id, roles: [...new Set([...previos, ...quitables.keys()])], hasta, desde: Date.now() };
   guardarMutes(); // primero se guardan, después se quitan
 
   const fijos = miembro.roles.cache.filter((r) => r.id !== miembro.guild.id && !r.editable);
-  await miembro.roles.set([...new Set([...fijos.keys(), ROL_MUTE])]);
+  try {
+    await miembro.roles.set([...new Set([...fijos.keys(), ROL_MUTE])], motivo);
+  } catch (e) {
+    if (anterior) mutes[miembro.id] = anterior;
+    else delete mutes[miembro.id];
+    guardarMutes();
+    throw e;
+  }
 }
 
 function olvidarMute(userId) {
@@ -204,7 +212,7 @@ async function devolverRoles(miembro) {
   olvidarMute(miembro.id);
 }
 
-// Devuelve los roles cuando el mute termina (o si alguien lo quita a mano)
+// Devuelve los roles cuando el mute termina (o si alguien quita el rol de mute a mano)
 async function revisarMutes() {
   for (const userId of Object.keys(mutes)) {
     await enCola(userId, async () => {
@@ -212,17 +220,22 @@ async function revisarMutes() {
       if (!dato) return;
       const guild = await client.guilds.fetch(dato.guildId);
       const miembro = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
-      if (!miembro || miembro.communicationDisabledUntilTimestamp > Date.now()) return;
+      if (!miembro) return; // salió del servidor: se conserva el mute por si vuelve
+      // Los mutes antiguos no tienen "hasta": se usa el aislamiento que ya tenían
+      const hasta = dato.hasta ?? miembro.communicationDisabledUntilTimestamp ?? 0;
+      if (hasta <= Date.now()) return devolverRoles(miembro);
+      if (miembro.roles.cache.has(ROL_MUTE)) return;
+      // Si salió y volvió a entrar se le pone otra vez; si se lo quitaron a mano, se le devuelven los roles
+      if (miembro.joinedTimestamp > dato.desde) return quitarRoles(miembro, hasta, "Volvió a entrar estando muteado");
       await devolverRoles(miembro);
     }).catch((e) => console.error("[Mutes]", e.message));
   }
 }
 
-// Nunca acorta un mute que ya esté activo
+// Solo usa el rol de mute (nunca aísla). No acorta un mute que ya esté activo
 async function silenciar(miembro, minutos, motivo) {
-  const hasta = Math.max(Date.now() + minutos * 60000, miembro.communicationDisabledUntilTimestamp || 0);
-  await miembro.disableCommunicationUntil(hasta, motivo.slice(0, 500));
-  await quitarRoles(miembro).catch((e) => console.error("[Roles]", e.message));
+  const hasta = Math.max(Date.now() + minutos * 60000, mutes[miembro.id]?.hasta || 0);
+  await quitarRoles(miembro, hasta, motivo.slice(0, 500));
 }
 
 // ── Avisos ──
@@ -285,7 +298,7 @@ async function sancionar(i) {
   const error = problema(i, usuario, miembro);
   if (error) return i.editReply(error);
   if (!miembro && tipo !== "ban") return i.editReply("Ese usuario no está en el servidor.");
-  if (miembro && (tipo === "ban" ? !miembro.bannable : !miembro.moderatable))
+  if (miembro && (tipo === "ban" ? !miembro.bannable : !miembro.manageable || !i.guild.roles.cache.get(ROL_MUTE)?.editable))
     return i.editReply("No puedo moderar a ese usuario. Revisa la posición y los permisos de mi rol.");
 
   let minutos = 0;
@@ -398,10 +411,12 @@ async function unmute(i) {
   if (!miembro) return i.editReply("Ese usuario no está en el servidor.");
   const error = problema(i, usuario, miembro);
   if (error) return i.editReply(error);
-  if (!miembro.moderatable) return i.editReply("No puedo moderar a ese usuario.");
+  if (!miembro.manageable) return i.editReply("No puedo moderar a ese usuario.");
 
   await enCola(usuario.id, async () => {
-    await miembro.disableCommunicationUntil(null, `Unmute by ${i.user.tag}`);
+    // Por si quedó un aislamiento de antes de este cambio
+    if (miembro.communicationDisabledUntilTimestamp > Date.now())
+      await miembro.disableCommunicationUntil(null, `Unmute by ${i.user.tag}`).catch((e) => console.error("[Mutes]", e.message));
     await devolverRoles(miembro);
     try { guardarCaso(usuario.id, "unmute", "N/A", i.user); } catch (e) { console.error("[Casos]", e.message); }
     const registrado = await registrar(i, "/unmute", [["Usuario", datosUsuario(usuario)]]);
@@ -443,7 +458,7 @@ async function whois(i) {
     `\`${c.id}\` **${c.tipo}** ${fecha(c.ts)} por <@${c.modId}>` +
     `${c.puntos ? ` (${c.puntos > 0 ? "+" : ""}${c.puntos})` : ""}\n> ${String(c.razon).replace(/\n/g, " ").slice(0, 200)}`);
 
-  const muteado = miembro?.communicationDisabledUntilTimestamp > Date.now();
+  const muteado = mutes[usuario.id]?.hasta > Date.now();
   const roles = miembro?.roles.cache.filter((r) => r.id !== i.guild.id).map((r) => `<@&${r.id}>`).join(" ");
 
   await i.editReply({
@@ -453,7 +468,7 @@ async function whois(i) {
       .setDescription(lista.join("\n") || "Sin moderaciones registradas.")
       .addFields(
         { name: "Puntos", value: `${puntos}/${PUNTOS_BAN}`, inline: true },
-        { name: "Estado", value: ban ? "Baneado" : muteado ? `Muteado hasta <t:${Math.floor(miembro.communicationDisabledUntilTimestamp / 1000)}:f>` : miembro ? "Activo" : "Fuera del servidor", inline: true },
+        { name: "Estado", value: ban ? "Baneado" : muteado ? `Muteado hasta <t:${Math.floor(mutes[usuario.id].hasta / 1000)}:f>` : miembro ? "Activo" : "Fuera del servidor", inline: true },
         { name: "Cuenta creada", value: fecha(usuario.createdTimestamp), inline: true },
         { name: "Se unió", value: miembro?.joinedTimestamp ? fecha(miembro.joinedTimestamp) : "N/A", inline: true },
         { name: "Roles", value: (roles || "Ninguno").slice(0, 1024) }
