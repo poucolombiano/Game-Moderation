@@ -7,6 +7,7 @@ const {
   AttachmentBuilder, StringSelectMenuBuilder, ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, TextDisplayBuilder, MessageFlags,
   ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, PermissionFlagsBits, Partials,
 } = require("discord.js");
+const pollito = require("./pollito");
 
 const env = process.env;
 if (!env.DISCORD_TOKEN) { console.error("Falta la variable de entorno DISCORD_TOKEN"); process.exit(1); }
@@ -1145,6 +1146,10 @@ client.on(Events.InteractionCreate, async (i) => {
 });
 
 client.on(Events.MessageCreate, (m) => mensajeTicket(m).catch((e) => console.error("[Ticket]", e.message)));
+client.on(Events.MessageCreate, (m) => {
+  if (buscarTicket(m.channelId)) return; // en los tickets no, para que no se mezcle
+  pollito(m).catch((e) => console.error("[Pollito]", e.message));
+});
 
 // Si alguien borra el canal a mano, el ticket queda cerrado
 client.on(Events.ChannelDelete, (canal) => {
