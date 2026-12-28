@@ -18,9 +18,10 @@ const CANALES_CIERRE = ["1585658709520949264", "1585658709520949265"];
 const LINK_CONTACTO = "https://discord.com/channels/1585658708661244017/1585658709374271556";
 
 const ROL_MOD = "1585658708837408910";
+const ROL_MOD_EXTRA = "1585658708837408909"; // mismos permisos que ROL_MOD
 const ROL_ADMIN = "1585658708837408913";
 const ROL_OWNER = "1585658708837408916";
-const STAFF = [ROL_MOD, ROL_ADMIN, ROL_OWNER];
+const STAFF = [ROL_MOD, ROL_MOD_EXTRA, ROL_ADMIN, ROL_OWNER];
 const ALTOS = [ROL_ADMIN, ROL_OWNER];
 const ROL_POST = "1585658708837408908";
 const ROL_AVISO_POST = "1585658708661244018";
@@ -1224,3 +1225,4 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
+
