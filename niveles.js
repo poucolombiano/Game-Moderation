@@ -2,7 +2,8 @@
 const NIVEL_MAX = 100;
 const XP_MIN = 15; // XP por mensaje (al azar entre estos dos)
 const XP_MAX = 25;
-const ESPERA = 20 * 1000; // un mensaje cada 20 segundos da XP
+const ESPERA = 60 * 1000; // normal: un mensaje por minuto da XP
+const ESPERA_EVENTO = 30 * 1000; // durante /xpevent
 const CANAL_ANUNCIOS = "1585658709655421065"; // donde se anuncian las subidas de nivel
 const CANALES_SIN_XP = []; // IDs de canales donde no se gana XP (spam, comandos, etc.)
 
@@ -13,8 +14,6 @@ const nivelDe = (xp) => Math.min(NIVEL_MAX, Math.floor((Math.sqrt(8100 + 40 * xp
 module.exports = ({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELES }) => {
   const ultimos = new Map(); // userId -> { ts, texto }
   const hitos = Object.keys(NIVELES).map(Number).sort((a, b) => a - b);
-  // Nivel que representaba cada rol antes de bajar los requisitos (para no bajar a nadie)
-  const ANTES = { 1: 1, 3: 5, 7: 10, 10: 15, 13: 20, 16: 25, 20: 30, 25: 40, 30: 45, 35: 50, 45: 60, 55: 70, 65: 80, 80: 90, 100: 100 };
   const guardar = (userId, xp) => guardarDato("niveles", userId, { xp });
 
   const eventoActivo = () => leerDato("eventos", "xp", false);
@@ -24,7 +23,7 @@ module.exports = ({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELE
     const dato = leerDato("niveles", userId, null);
     if (dato) return dato.xp;
     const previo = hitos.filter((n) => miembro?.roles.cache.has(NIVELES[n])).pop() || 0;
-    return xpPara(ANTES[previo] || 0);
+    return xpPara(previo);
   }
 
   // Entrega los roles que falten (y con quitar = true, retira los que sobren)
@@ -66,7 +65,7 @@ module.exports = ({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELE
     const texto = m.content.trim().toLowerCase();
     if (texto.length < 3 && !m.attachments.size) return;
     const anterior = ultimos.get(userId);
-    if (anterior && (Date.now() - anterior.ts < ESPERA || (texto && texto === anterior.texto))) return;
+    if (anterior && (Date.now() - anterior.ts < (eventoActivo() ? ESPERA_EVENTO : ESPERA) || (texto && texto === anterior.texto))) return;
     ultimos.set(userId, { ts: Date.now(), texto });
 
     await enCola(userId, async () => {
@@ -77,7 +76,7 @@ module.exports = ({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELE
       const xp = Math.min(xpPara(NIVEL_MAX), antes + ganado);
       guardar(userId, xp);
       const nivel = nivelDe(xp);
-      await ponerRoles(miembro, nivel).catch((e) => console.error("[Niveles]", e.message));
+      await ponerRoles(miembro, nivel, true).catch((e) => console.error("[Niveles]", e.message));
       if (nivel > nivelDe(antes)) await anunciar(m, nivel).catch((e) => console.error("[Niveles]", e.message));
     });
   }
