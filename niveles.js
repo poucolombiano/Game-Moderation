@@ -3,6 +3,7 @@ const NIVEL_MAX = 100;
 const XP_MIN = 15; // XP por mensaje (al azar entre estos dos)
 const XP_MAX = 25;
 const ESPERA = 60 * 1000; // solo un mensaje por minuto da XP
+const CANAL_ANUNCIOS = "1585658709655421065"; // donde se anuncian las subidas de nivel
 const CANALES_SIN_XP = []; // IDs de canales donde no se gana XP (spam, comandos, etc.)
 
 // XP total para llegar a un nivel: el 1 cuesta 100 y cada nivel siguiente cuesta 20 más
@@ -51,21 +52,11 @@ module.exports = ({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELE
     return `${barra(llevas, cuesta)}\n${llevas}/${cuesta} XP para el nivel ${nivel + 1}`;
   }
 
+  // Aviso en el canal de niveles, sin mencionar a nadie
   async function anunciar(m, nivel) {
-    const rol = NIVELES[nivel];
-    const siguiente = hitos.find((n) => n > nivel);
-    const lineas = [`<@${m.author.id}> ha llegado al **nivel ${nivel}**.`];
-    if (rol) lineas.push(`🎁 Nuevo rol desbloqueado: <@&${rol}>`);
-    if (nivel === NIVEL_MAX) lineas.push("👑 ¡Has alcanzado el nivel máximo!");
-    else if (siguiente) lineas.push(`-# Próximo rol en el nivel ${siguiente}`);
-    await m.channel.send({
-      content: `<@${m.author.id}>`,
-      embeds: [celeste()
-        .setTitle(rol ? "🌟 ¡Nueva recompensa!" : "🎉 ¡Subiste de nivel!")
-        .setDescription(lineas.join("\n"))
-        .setThumbnail(m.author.displayAvatarURL())],
-      allowedMentions: { users: [m.author.id] },
-    });
+    const canal = await m.client.channels.fetch(CANAL_ANUNCIOS);
+    const nombre = m.author.username.replace(/[\\_*~`|]/g, "\\$&"); // para que no se deforme el nombre
+    await canal.send({ content: `${nombre} Ha obtenido nivel ${nivel} piu piu 💛`, allowedMentions: { parse: [] } });
   }
 
   // Se llama con cada mensaje del servidor
@@ -87,7 +78,7 @@ module.exports = ({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELE
       guardar(userId, xp);
       const nivel = nivelDe(xp);
       await ponerRoles(miembro, nivel).catch((e) => console.error("[Niveles]", e.message));
-      if (nivel > nivelDe(antes)) await anunciar(m, nivel);
+      if (nivel > nivelDe(antes)) await anunciar(m, nivel).catch((e) => console.error("[Niveles]", e.message));
     });
   }
 
