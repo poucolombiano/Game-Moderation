@@ -529,17 +529,17 @@ async function resolverBan(i) {
 }
 
 // ── /warn /mute ──
+const MAX_USUARIOS_WARN = 5;
+// username, username2, ... username5
+const OPCIONES_USUARIO = Array.from({ length: MAX_USUARIOS_WARN }, (_, n) => (n ? `username${n + 1}` : "username"));
+
 async function sancionar(i) {
   const tipo = i.commandName;
-  const usuario = i.options.getUser("username", true);
   const reason = i.options.getString("reason", true).slice(0, 900);
-  const miembro = await i.guild.members.fetch(usuario.id).catch(() => null);
-
-  const error = problema(i, usuario, miembro);
-  if (error) return i.editReply(error);
-  if (!miembro) return i.editReply("Ese usuario no está en el servidor.");
-  if (!miembro.manageable || !i.guild.roles.cache.get(ROL_MUTE)?.editable)
-    return i.editReply("No puedo moderar a ese usuario. Revisa la posición y los permisos de mi rol.");
+  // Si repiten a alguien, solo se sanciona una vez
+  const usuarios = [...new Map(
+    OPCIONES_USUARIO.map((n) => i.options.getUser(n)).filter(Boolean).map((u) => [u.id, u])
+  ).values()];
 
   let minutos = 0;
   if (tipo === "mute") {
@@ -547,7 +547,44 @@ async function sancionar(i) {
     if (!minutos) return i.editReply("Tiempo inválido. Usa 10m, 2h o 1d (máximo 28d).");
   }
 
-  await enCola(usuario.id, async () => {
+  const resultados = [];
+  // Uno por uno: si falla con alguien, se sigue con los demás
+  for (const usuario of usuarios) {
+    try {
+      resultados.push(await sancionarUsuario(i, usuario, tipo, reason, minutos));
+    } catch (e) {
+      console.error("[Sanción]", e.message);
+      resultados.push({ linea: `❌ <@${usuario.id}>: ${e.message}` });
+    }
+  }
+
+  const sancionados = resultados.filter((r) => r.id);
+  if (sancionados.length) {
+    const menciones = (lista) => lista.map((r) => `<@${r.id}>`).join(", ");
+    const sumados = { warn: 1, mute: 2 }[tipo];
+    const solicitados = sancionados.filter((r) => r.solicitado);
+    const publico =
+      `${sumados === 1 ? "Se ha añadido 1 punto" : `Se han añadido ${sumados} puntos`} a ${menciones(sancionados)}.` +
+      (solicitados.length ? ` Se ha enviado una solicitud de baneo por acumulación de puntos para ${menciones(solicitados)}.` : "") +
+      `\n**Razón:** ${reason}`;
+    await i.channel.send({ content: publico, allowedMentions: { parse: [] } }).catch((e) => console.error("[Publico]", e.message));
+  }
+
+  await i.editReply({ content: resultados.map((r) => r.linea).join("\n"), allowedMentions: { parse: [] } });
+}
+
+// Sanciona a una sola persona y devuelve el resultado (sin "id" significa que no se sancionó)
+async function sancionarUsuario(i, usuario, tipo, reason, minutos) {
+  const fallo = (motivo) => ({ linea: `❌ <@${usuario.id}>: ${motivo}` });
+  const miembro = await i.guild.members.fetch(usuario.id).catch(() => null);
+
+  const error = problema(i, usuario, miembro);
+  if (error) return fallo(error);
+  if (!miembro) return fallo("Ese usuario no está en el servidor.");
+  if (!miembro.manageable || !i.guild.roles.cache.get(ROL_MUTE)?.editable)
+    return fallo("No puedo moderar a ese usuario. Revisa la posición y los permisos de mi rol.");
+
+  return enCola(usuario.id, async () => {
     const sumados = { warn: 1, mute: 2 }[tipo];
     const acciones = [];
     let total = null;
@@ -612,19 +649,18 @@ async function sancionar(i) {
       casoId = guardarCaso(usuario.id, tipo === "mute" ? `mute ${formatoDuracion(minutos)}` : tipo, reason, i.user, sumados);
     } catch (e) { console.error("[Casos]", e.message); }
 
-    const publico =
-      `${sumados === 1 ? "Se ha añadido 1 punto" : `Se han añadido ${sumados} puntos`} a <@${usuario.id}>.` +
-      (solicitado ? " Se ha enviado una solicitud de baneo por acumulación de puntos." : "") +
-      `\n**Razón:** ${reason}`;
-    await i.channel.send({ content: publico, allowedMentions: { parse: [] } }).catch((e) => console.error("[Publico]", e.message));
-
     const resumen = acciones.join(" + ") || "Advertencia";
     const registrado = await registrar(i, `/${tipo}`, [
       ["Usuario", datosUsuario(usuario)], ["Acción", resumen], ["Razón", reason],
       ["Puntos", total === null ? "Desconocido" : `+${sumados} (total: ${total})`],
       ["Caso", casoId], ["DM", dm ? "Entregado" : "No se pudo entregar"],
     ], usuario.id);
-    await terminar(i, `${resumen} → <@${usuario.id}>.`, registrado, dm ? "" : " (No recibió el DM.)");
+
+    return {
+      id: usuario.id,
+      solicitado,
+      linea: `✅ ${resumen} → <@${usuario.id}>.${dm ? "" : " (No recibió el DM.)"}${registrado ? "" : " ⚠️ No se pudo enviar el registro."}`,
+    };
   });
 }
 
@@ -1194,7 +1230,8 @@ const RAZON = opcion(3, "reason", "Razón");
 const COMANDOS_MOD = {
   whois: { roles: STAFF, run: whois, description: "Información y moderaciones de un usuario",
     options: [USUARIO, opcion(4, "page", "Página del historial", { required: false, min_value: 1 })] },
-  warn: { roles: STAFF, run: sancionar, description: "Advertir (+1 punto)", options: [USUARIO, RAZON] },
+  warn: { roles: STAFF, run: sancionar, description: "Advertir hasta a 5 usuarios (+1 punto)",
+    options: [USUARIO, RAZON, ...OPCIONES_USUARIO.slice(1).map((n) => opcion(6, n, "Otro usuario", { required: false }))] },
   mute: { roles: STAFF, run: sancionar, description: "Silenciar (+2 puntos)",
     options: [USUARIO, opcion(3, "time", "Ejemplo: 10m, 2h, 1d"), RAZON] },
   requestban: { roles: STAFF, run: requestban, description: "Solicitar el baneo de un usuario", options: [USUARIO, RAZON] },
@@ -1517,3 +1554,4 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
+
