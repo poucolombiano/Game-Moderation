@@ -378,6 +378,13 @@ async function requestban(i) {
 
     const dm = await abrirSolicitud(i, usuario, miembro, reason);
     try { guardarCaso(usuario.id, "solicitud de ban", reason, i.user); } catch (e) { console.error("[Casos]", e.message); }
+
+    // Aviso público: no dice quién usó el comando (eso solo sale en solicitudes y logs)
+    await i.channel.send({
+      content: `🔨 Se ha enviado una solicitud de baneo para <@${usuario.id}>.\n**Razón:** ${reason}`,
+      allowedMentions: { parse: [] },
+    }).catch((e) => console.error("[Publico]", e.message));
+
     const registrado = await registrar(i, "/requestban", [
       ["Usuario", datosUsuario(usuario)], ["Razón", reason], ["DM", dm ? "Entregado" : "No se pudo entregar"],
     ]);
@@ -1389,4 +1396,3 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
-
