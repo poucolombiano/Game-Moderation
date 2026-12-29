@@ -1253,6 +1253,12 @@ const COMANDOS_MOD = {
     options: [opcion(3, "titulo", "Escribe un título genial", { max_length: 200 }), opcion(3, "link", "Enlace del post que creaste")] },
   ticketembed: { roles: ALTOS, run: ticketembed, description: "Publica el panel de tickets en este canal" },
   closerequest: { roles: [ROL_SOPORTE, ROL_TICKET_ADMIN, ROL_MANAGER], run: closerequest, description: "Solicitar el cierre de este ticket" },
+  level: { publico: true, run: (i) => niveles.level(i), description: "Muestra tu nivel o el de otro usuario",
+    options: [opcion(6, "user", "Usuario", { required: false })] },
+  setlevel: { roles: ALTOS, run: (i) => niveles.setlevel(i), description: "Fijar el nivel de un usuario",
+    options: [opcion(6, "user", "Usuario"), opcion(4, "value", "Nivel (0-100)", { min_value: 0, max_value: 100 })] },
+  xpevent: { roles: [], publico: true, run: (i) => niveles.evento(i, true), description: "Inicia el evento de XP x2" },
+  xpend: { roles: [], publico: true, run: (i) => niveles.evento(i, false), description: "Termina el evento de XP x2" },
 };
 
 const COMANDOS = [
@@ -1304,22 +1310,24 @@ const IMAGEN_NIVELES = path.join(__dirname, "Levels.png");
 
 const NIVELES = {
   1: "1585658708812369980",
-  5: "1585658708812369981",
-  10: "1585658708812369982",
-  15: "1585658708812369983",
-  20: "1585658708812369984",
-  25: "1585658708812369985",
-  30: "1585658708812369986",
-  40: "1585658708812369987",
-  45: "1585658708812369988",
-  50: "1585658708812369989",
-  60: "1585658708816568525",
-  70: "1585658708816568526",
-  80: "1585658708816568527",
-  90: "1585658708816568528",
+  3: "1585658708812369981",
+  7: "1585658708812369982",
+  10: "1585658708812369983",
+  13: "1585658708812369984",
+  16: "1585658708812369985",
+  20: "1585658708812369986",
+  25: "1585658708812369987",
+  30: "1585658708812369988",
+  35: "1585658708812369989",
+  45: "1585658708816568525",
+  55: "1585658708816568526",
+  65: "1585658708816568527",
+  80: "1585658708816568528",
   100: "1585658708816568529",
 };
-const NIVEL_COLORES = 15;
+const niveles = require("./niveles")({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELES });
+
+const NIVEL_COLORES = 10;
 const ROLES_CON_COLOR = Object.entries(NIVELES).filter(([n]) => Number(n) >= NIVEL_COLORES).map(([, id]) => id);
 
 const COLORES = [
@@ -1345,23 +1353,23 @@ function textoNiveles() {
     "### 🔹 Beneficios",
     [
       beneficio(1, "Puedes hablar en todos los canales y unirte a canales de voz."),
-      beneficio(5, "Puedes enviar imágenes en los canales multimedia y hablar en los canales de voz permitidos."),
-      beneficio(10, "Puedes reaccionar en los canales de texto y enviar imágenes en los canales sociales (sin GIFs)."),
-      beneficio(15, "Puedes enviar GIFs apropiados en los canales de la comunidad y usar el sistema de colores."),
-      beneficio(20, "Sin beneficios adicionales."),
-      beneficio(25, "Sin beneficios adicionales."),
-      beneficio(30, "Acceso a un canal de voz exclusivo para nivel 30 o superior."),
-      beneficio(40, "Puedes usar el panel de sonidos en los canales de voz."),
-      beneficio(45, "Recibes un color exclusivo."),
-      beneficio(50, "Recibes un color exclusivo."),
+      beneficio(3, "Puedes enviar imágenes en los canales multimedia y hablar en los canales de voz permitidos."),
+      beneficio(7, "Puedes reaccionar en los canales de texto y enviar imágenes en los canales sociales (sin GIFs)."),
+      beneficio(10, "Puedes enviar GIFs apropiados en los canales de la comunidad y usar el sistema de colores."),
+      beneficio(13, "Sin beneficios adicionales."),
+      beneficio(16, "Sin beneficios adicionales."),
+      beneficio(20, "Acceso a un canal de voz exclusivo para nivel 20 o superior."),
+      beneficio(25, "Puedes usar el panel de sonidos en los canales de voz."),
+      beneficio(30, "Recibes un color exclusivo."),
+      beneficio(35, "Recibes un color exclusivo."),
     ].join("\n\n"),
     "🔹 **Recuerda seguir las reglas del servidor y usar solo GIFs, imágenes y videos que cumplan nuestras normas y los Términos de Servicio de Discord. Estos permisos deben usarse de forma apropiada y relacionada con la conversación. Cualquier abuso puede resultar en moderación a criterio del staff.**",
     "### 🔹 Más niveles",
-    "**Estos niveles no dan beneficios adicionales aparte de su rol. Hay roles hasta el nivel 100+, ¡pero puedes seguir subiendo indefinidamente!**",
-    [60, 70, 80, 90, 100].map((n) => `• ${nivel(n)}`).join("\n"),
-    "> Puedes ver tu progreso y tu nivel actual con el comando /rank en el canal correspondiente.",
+    "**Estos niveles no dan beneficios adicionales aparte de su rol. El nivel máximo es el 100.**",
+    [45, 55, 65, 80, 100].map((n) => `• ${nivel(n)}`).join("\n"),
+    "> Puedes ver tu progreso y tu nivel actual con el comando /level en el canal correspondiente.",
     "### 🔹 Mejoras del servidor",
-    "• Quienes mejoren el servidor reciben de inmediato el rol **Magical Booster**, con acceso al canal de voz exclusivo de nivel 30+, permiso para publicar imágenes y GIFs, y los demás beneficios de este rol.\n" +
+    "• Quienes mejoren el servidor reciben de inmediato el rol **Magical Booster**, con acceso al canal de voz exclusivo de nivel 20+, permiso para publicar imágenes y GIFs, y los demás beneficios de este rol.\n" +
       "• Además, los boosters tienen acceso a degradados de color exclusivos opcionales.",
     "Usa estos beneficios con responsabilidad y respeta las normas de la comunidad.",
     "### 🌟 Roles\n¡Abajo encontrarás los roles opcionales que puedes elegir!",
@@ -1441,9 +1449,9 @@ client.on(Events.InteractionCreate, async (i) => {
       }
       const comando = COMANDOS_MOD[i.commandName];
       if (!comando) return;
-      if (!esOwner(i.member) && !comando.roles.some((id) => i.member.roles.cache.has(id)))
+      if (comando.roles && !esOwner(i.member) && !comando.roles.some((id) => i.member.roles.cache.has(id)))
         return await i.reply({ content: "No tienes permiso.", flags: oculto });
-      await i.deferReply({ flags: oculto });
+      await i.deferReply(comando.publico ? {} : { flags: oculto });
       return await comando.run(i);
     }
 
@@ -1496,6 +1504,7 @@ client.on(Events.MessageCreate, (m) => mensajeTicket(m).catch((e) => console.err
 client.on(Events.MessageCreate, (m) => {
   if (buscarTicket(m.channelId)) return; // en los tickets no, para que no se mezcle
   pollito(m).catch((e) => console.error("[Pollito]", e.message));
+  niveles.ganarXp(m).catch((e) => console.error("[Niveles]", e.message));
 });
 
 // Si alguien borra el canal a mano, el ticket queda cerrado
@@ -1554,4 +1563,3 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
-
