@@ -265,17 +265,99 @@ function mensajeSancion(contenido) {
   return mensaje;
 }
 
-// Registro en el canal de logs, etiquetando a Admin y Owner
-function registrar(i, titulo, campos) {
-  return enviar(CANAL_LOG_MOD, {
-    content: ALTOS.map((id) => `<@&${id}>`).join(" "),
-    embeds: [celeste().setTitle(titulo).addFields(
+// ── Últimos mensajes del usuario sancionado ──
+const MENSAJES_REVISION = 20;
+
+// Usa el buscador de Discord: trae mensajes de todos los canales que el bot puede leer
+async function buscarMensajes(guildId, userId) {
+  const query = new URLSearchParams({
+    author_id: userId, limit: String(MENSAJES_REVISION), sort_by: "timestamp", sort_order: "desc", include_nsfw: "true",
+  });
+  for (let intento = 0; intento < 3; intento++) {
+    const res = await client.rest.get(`/guilds/${guildId}/messages/search`, { query });
+    if (res.messages) return res.messages.map((grupo) => grupo.find((m) => m.author.id === userId) || grupo[0]);
+    // Discord todavía está indexando: se espera y se vuelve a intentar
+    await new Promise((listo) => setTimeout(listo, Math.min(res.retry_after || 2, 5) * 1000));
+  }
+  throw new Error("Discord todavía está indexando los mensajes");
+}
+
+// Deja el texto en una sola línea, corto y sin nada que rompa el enlace
+function textoEnlace(contenido) {
+  let t = contenido
+    .replace(/(https?:\/\/|www\.|discord\.gg\/)\S+/gi, "(enlace)")
+    .replace(/<a?:(\w+):\d+>/g, ":$1:")
+    .replace(/<@[!&]?\d+>/g, "@mención")
+    .replace(/<#\d+>/g, "#canal")
+    .replace(/\[/g, "(").replace(/\]/g, ")")
+    .replace(/\s+/g, " ").trim();
+  // Máximo 90 caracteres ya escapados, para que siempre quepan los 20
+  const escapar = (x) => x.replace(/[\\*_~`|>#]/g, "\\$&");
+  if (escapar(t).length > 90) {
+    while (escapar(t).length > 89) t = t.slice(0, -1);
+    return `${escapar(t)}…`;
+  }
+  return escapar(t) || "(archivo o sticker)";
+}
+
+async function embedMensajes(guildId, userId) {
+  const embed = celeste().setTitle(`💬 Últimos ${MENSAJES_REVISION} mensajes`);
+  try {
+    let lista = "";
+    for (const m of await buscarMensajes(guildId, userId)) {
+      const linea = `[${textoEnlace(m.content || "")}](https://discord.com/channels/${guildId}/${m.channel_id}/${m.id})\n`;
+      if (lista.length + linea.length > 3800) break; // límite de tamaño de Discord
+      lista += linea;
+    }
+    return embed.setDescription(lista || "No se encontraron mensajes.");
+  } catch (e) {
+    console.error("[Mensajes]", e.message);
+    return embed.setDescription("⚠️ No se pudieron cargar los mensajes.");
+  }
+}
+
+const botonesRevision = () =>
+  new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("rev_ok").setLabel("Revisado").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId("rev_mejorar").setLabel("Puede mejorar").setStyle(ButtonStyle.Secondary));
+
+// Registro en el canal de logs, etiquetando a Admin y Owner.
+// Con "sancionado" se añaden sus últimos mensajes y los botones de revisión
+async function registrar(i, titulo, campos, sancionado) {
+  try {
+    const embeds = [celeste().setTitle(titulo).addFields(
       ...campos.map(([name, value]) => ({ name, value: String(value).slice(0, 1024) })),
       { name: "Staff", value: `<@${i.user.id}> (${i.user.username})` },
       { name: "Usado en", value: `<#${i.channelId}>` }
-    ).setTimestamp()],
-    allowedMentions: { roles: ALTOS },
-  }).then(() => true).catch((e) => { console.error("[Log]", e.message); return false; });
+    ).setTimestamp()];
+    if (sancionado) embeds.push(await embedMensajes(i.guild.id, sancionado));
+    await enviar(CANAL_LOG_MOD, {
+      content: ALTOS.map((id) => `<@&${id}>`).join(" "),
+      embeds,
+      components: sancionado ? [botonesRevision()] : [],
+      allowedMentions: { roles: ALTOS },
+    });
+    return true;
+  } catch (e) {
+    console.error("[Log]", e.message);
+    return false;
+  }
+}
+
+async function revisarRegistro(i) {
+  if (!esOwner(i.member) && !i.member.roles.cache.has(ROL_ADMIN))
+    return i.editReply("No tienes permiso para revisar este registro.");
+  await enCola(`rev:${i.message.id}`, async () => {
+    const registro = await i.channel.messages.fetch({ message: i.message.id, force: true });
+    if (!registro.components.length) return i.editReply("Este registro ya fue revisado.");
+    const resultado = i.customId === "rev_ok" ? "✅ Revisado" : "📝 Puede mejorar";
+    const [principal, ...resto] = registro.embeds;
+    await registro.edit({
+      embeds: [EmbedBuilder.from(principal).addFields({ name: "Revisión", value: `${resultado} por <@${i.user.id}>` }), ...resto],
+      components: [],
+    });
+    await i.editReply(`Marcado como: ${resultado}.`);
+  });
 }
 
 const datosUsuario = (u) => `<@${u.id}> (${u.username}, ${u.id})`;
@@ -387,7 +469,7 @@ async function requestban(i) {
 
     const registrado = await registrar(i, "/requestban", [
       ["Usuario", datosUsuario(usuario)], ["Razón", reason], ["DM", dm ? "Entregado" : "No se pudo entregar"],
-    ]);
+    ], usuario.id);
     await terminar(i, `Solicitud de baneo enviada para <@${usuario.id}>.`, registrado, dm ? "" : " (No recibió el DM.)");
   });
 }
@@ -541,7 +623,7 @@ async function sancionar(i) {
       ["Usuario", datosUsuario(usuario)], ["Acción", resumen], ["Razón", reason],
       ["Puntos", total === null ? "Desconocido" : `+${sumados} (total: ${total})`],
       ["Caso", casoId], ["DM", dm ? "Entregado" : "No se pudo entregar"],
-    ]);
+    ], usuario.id);
     await terminar(i, `${resumen} → <@${usuario.id}>.`, registrado, dm ? "" : " (No recibió el DM.)");
   });
 }
@@ -1314,6 +1396,11 @@ client.on(Events.InteractionCreate, async (i) => {
     if (i.isButton() && /^ban_(ok|no):/.test(i.customId)) {
       await i.deferReply({ flags: oculto });
       return await resolverBan(i);
+    }
+
+    if (i.isButton() && ["rev_ok", "rev_mejorar"].includes(i.customId)) {
+      await i.deferReply({ flags: oculto });
+      return await revisarRegistro(i);
     }
 
     if (i.isStringSelectMenu() && i.customId === "color") {
