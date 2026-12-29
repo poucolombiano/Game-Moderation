@@ -2,7 +2,7 @@
 const NIVEL_MAX = 100;
 const XP_MIN = 15; // XP por mensaje (al azar entre estos dos)
 const XP_MAX = 25;
-const ESPERA = 60 * 1000; // solo un mensaje por minuto da XP
+const ESPERA = 20 * 1000; // un mensaje cada 20 segundos da XP
 const CANAL_ANUNCIOS = "1585658709655421065"; // donde se anuncian las subidas de nivel
 const CANALES_SIN_XP = []; // IDs de canales donde no se gana XP (spam, comandos, etc.)
 
