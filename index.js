@@ -14,6 +14,7 @@ if (!env.DISCORD_TOKEN) { console.error("Falta la variable de entorno DISCORD_TO
 
 const CANAL_REGLAS = "1585658709374271552";
 const CANAL_LOG_MOD = "1585706494941462619";
+const CANAL_SOLICITUDES = "1587269388308840630"; // solicitudes de baneo
 const CANALES_CIERRE = ["1585658709520949264", "1585658709520949265"];
 const LINK_CONTACTO = "https://discord.com/channels/1585658708661244017/1585658709374271556";
 
@@ -222,6 +223,11 @@ async function revisarMutes() {
       const guild = await client.guilds.fetch(dato.guildId);
       const miembro = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
       if (!miembro) return; // salió del servidor: se conserva el mute por si vuelve
+      // Con una solicitud de baneo pendiente el mute no vence y, si se lo quitan, se vuelve a poner
+      if (leerSolicitud(userId)) {
+        if (miembro.roles.cache.has(ROL_MUTE)) return;
+        return quitarRoles(miembro, dato.hasta ?? 0, "Solicitud de baneo pendiente");
+      }
       // Los mutes antiguos no tienen "hasta": se usa el aislamiento que ya tenían
       const hasta = dato.hasta ?? miembro.communicationDisabledUntilTimestamp ?? 0;
       if (hasta <= Date.now()) return devolverRoles(miembro);
@@ -289,7 +295,151 @@ function problema(i, usuario, miembro) {
   return null;
 }
 
-// ── /warn /mute /ban ──
+// ── Solicitudes de baneo ──
+const leerSolicitud = (userId) => leerDato("solicitudes", userId, null);
+const guardarSolicitud = (userId, solicitud) => guardarDato("solicitudes", userId, solicitud);
+const avisoModeracion = (guild, lineas, razon) =>
+  mensajeSancion(`🔹 **Aviso de moderación de ${guild.name}**\n${lineas}${razon ? `\n**Razón:** ${razon}` : ""}\n-# Si crees que es un error, contáctanos: ${LINK_CONTACTO}`);
+
+// Quita el mute de la solicitud, salvo que ya tuviera un mute propio que siga activo
+async function liberar(userId, miembro) {
+  const hasta = mutes[userId]?.hasta || 0;
+  if (hasta > Date.now()) return hasta;
+  // Si no está en el servidor, revisarMutes le devuelve los roles cuando vuelva
+  if (miembro) await devolverRoles(miembro);
+  return 0;
+}
+
+// Silencia al usuario y publica la solicitud. Se llama siempre dentro de enCola
+async function abrirSolicitud(i, usuario, miembro, razon, extraDM = "") {
+  const userId = usuario.id;
+  const canal = await client.channels.fetch(CANAL_SOLICITUDES);
+  const id = Date.now().toString(36);
+  const muteAnterior = mutes[userId];
+  const casos = leerCasos(userId);
+
+  if (miembro) {
+    const hasta = muteAnterior ? muteAnterior.hasta ?? miembro.communicationDisabledUntilTimestamp ?? 0 : 0;
+    await quitarRoles(miembro, hasta, "Solicitud de baneo pendiente");
+  } else if (!muteAnterior) {
+    // No está en el servidor: se le silencia si entra antes de que se decida
+    mutes[userId] = { guildId: i.guild.id, roles: [], hasta: 0, desde: Date.now() };
+    guardarMutes();
+  }
+
+  try {
+    guardarSolicitud(userId, { id, guildId: i.guild.id, razon, solicitanteId: i.user.id, canalId: i.channelId });
+    const recientes = casos.slice(-5).reverse()
+      .map((c) => `\`${c.id}\` **${c.tipo}**: ${String(c.razon).replace(/\n/g, " ").slice(0, 120)}`).join("\n");
+    await canal.send({
+      content: `<@&${ROL_ADMIN}>`,
+      embeds: [celeste().setTitle("🔨 Solicitud de baneo").setThumbnail(usuario.displayAvatarURL()).addFields(
+        { name: "Usuario", value: datosUsuario(usuario) },
+        { name: "Solicitado por", value: datosUsuario(i.user) },
+        { name: "Razón", value: razon.slice(0, 1024) },
+        { name: "Puntos", value: `${leerPuntos(userId)}/${PUNTOS_BAN}`, inline: true },
+        { name: "Cuenta creada", value: `<t:${Math.floor(usuario.createdTimestamp / 1000)}:d>`, inline: true },
+        { name: "Se unió", value: miembro?.joinedTimestamp ? `<t:${Math.floor(miembro.joinedTimestamp / 1000)}:d>` : "No está en el servidor", inline: true },
+        { name: "Usado en", value: `<#${i.channelId}>`, inline: true },
+        { name: "Historial reciente", value: recientes.slice(0, 1024) || "Sin moderaciones anteriores." }
+      ).setTimestamp()],
+      components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`ban_ok:${userId}:${id}`).setLabel("Aprobar baneo").setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(`ban_no:${userId}:${id}`).setLabel("Rechazar").setStyle(ButtonStyle.Secondary))],
+      allowedMentions: { roles: [ROL_ADMIN] },
+    });
+  } catch (e) {
+    // Si no se pudo publicar, se deshace todo para que no quede silenciado sin revisión
+    guardarSolicitud(userId, null);
+    if (!muteAnterior) {
+      if (miembro) await devolverRoles(miembro);
+      else olvidarMute(userId);
+    }
+    throw e;
+  }
+
+  return mandarDM(usuario, avisoModeracion(i.guild,
+    `Has sido **silenciado temporalmente** mientras el equipo revisa un posible baneo. Te avisaremos cuando haya una decisión.${extraDM}`, razon));
+}
+
+async function requestban(i) {
+  const usuario = i.options.getUser("username", true);
+  const reason = i.options.getString("reason", true).slice(0, 900);
+  const miembro = await i.guild.members.fetch({ user: usuario.id, force: true }).catch(() => null);
+
+  const error = problema(i, usuario, miembro);
+  if (error) return i.editReply(error);
+  if (miembro && (!miembro.manageable || !i.guild.roles.cache.get(ROL_MUTE)?.editable))
+    return i.editReply("No puedo silenciar a ese usuario. Revisa la posición y los permisos de mi rol.");
+
+  await enCola(usuario.id, async () => {
+    if (leerSolicitud(usuario.id)) return i.editReply("Ese usuario ya tiene una solicitud de baneo pendiente.");
+    if (await i.guild.bans.fetch(usuario.id).catch(() => null)) return i.editReply("Ese usuario ya está baneado.");
+
+    const dm = await abrirSolicitud(i, usuario, miembro, reason);
+    try { guardarCaso(usuario.id, "solicitud de ban", reason, i.user); } catch (e) { console.error("[Casos]", e.message); }
+    const registrado = await registrar(i, "/requestban", [
+      ["Usuario", datosUsuario(usuario)], ["Razón", reason], ["DM", dm ? "Entregado" : "No se pudo entregar"],
+    ]);
+    await terminar(i, `Solicitud de baneo enviada para <@${usuario.id}>.`, registrado, dm ? "" : " (No recibió el DM.)");
+  });
+}
+
+async function resolverBan(i) {
+  if (!esOwner(i.member) && !i.member.roles.cache.has(ROL_ADMIN))
+    return i.editReply("No tienes permiso para resolver esta solicitud.");
+  const [accion, userId, id] = i.customId.split(":");
+  const aprobar = accion === "ban_ok";
+
+  await enCola(userId, async () => {
+    const solicitud = leerSolicitud(userId);
+    if (solicitud?.id !== id) return i.editReply("Esta solicitud ya fue resuelta.");
+    if (userId === i.user.id) return i.editReply("No puedes resolver tu propia sanción.");
+
+    const usuario = await client.users.fetch(userId);
+    const miembro = await i.guild.members.fetch({ user: userId, force: true }).catch(() => null);
+    const razon = solicitud.razon;
+    let dm;
+
+    if (aprobar) {
+      // Se comprueba antes del DM, para no avisar de un ban que va a fallar
+      if (!i.guild.members.me.permissions.has(PermissionFlagsBits.BanMembers) || (miembro && !miembro.bannable))
+        return i.editReply("No puedo banear a ese usuario. Revisa la posición y los permisos de mi rol.");
+      // El DM va antes del ban: después ya no se puede enviar
+      dm = await mandarDM(usuario, avisoModeracion(i.guild, "Has sido **baneado**.", razon));
+      await i.guild.members.ban(userId, { reason: `${razon} | aprobado por ${i.user.tag}`.slice(0, 500) });
+      guardarSolicitud(userId, null);
+      olvidarMute(userId);
+    } else {
+      const hasta = await liberar(userId, miembro);
+      guardarSolicitud(userId, null);
+      dm = await mandarDM(usuario, avisoModeracion(i.guild,
+        "El equipo revisó tu caso y **no serás baneado**." +
+        (hasta ? `\nTu silencio anterior sigue activo hasta <t:${Math.floor(hasta / 1000)}:f>.` : "\nSe ha retirado tu silencio.")));
+    }
+
+    try { guardarCaso(userId, aprobar ? "ban" : "ban rechazado", razon, i.user); } catch (e) { console.error("[Casos]", e.message); }
+    await i.message.edit({
+      embeds: [EmbedBuilder.from(i.message.embeds[0])
+        .addFields({ name: "Resultado", value: `${aprobar ? "✅ Aprobado" : "❌ Rechazado"} por <@${i.user.id}>` })],
+      components: [],
+    }).catch((e) => console.error("[Solicitud]", e.message));
+
+    if (aprobar) {
+      const canal = await client.channels.fetch(solicitud.canalId).catch(() => null);
+      await canal?.send({ content: `🔨 <@${userId}> ha sido baneado.`, allowedMentions: { parse: [] } })
+        .catch((e) => console.error("[Publico]", e.message));
+    }
+
+    const registrado = await registrar(i, aprobar ? "Baneo aprobado" : "Baneo rechazado", [
+      ["Usuario", datosUsuario(usuario)], ["Razón", razon],
+      ["Solicitado por", `<@${solicitud.solicitanteId}>`], ["DM", dm ? "Entregado" : "No se pudo entregar"],
+    ]);
+    await terminar(i, aprobar ? "Baneo aprobado." : "Baneo rechazado.", registrado, dm ? "" : " (No recibió el DM.)");
+  });
+}
+
+// ── /warn /mute ──
 async function sancionar(i) {
   const tipo = i.commandName;
   const usuario = i.options.getUser("username", true);
@@ -298,8 +448,8 @@ async function sancionar(i) {
 
   const error = problema(i, usuario, miembro);
   if (error) return i.editReply(error);
-  if (!miembro && tipo !== "ban") return i.editReply("Ese usuario no está en el servidor.");
-  if (miembro && (tipo === "ban" ? !miembro.bannable : !miembro.manageable || !i.guild.roles.cache.get(ROL_MUTE)?.editable))
+  if (!miembro) return i.editReply("Ese usuario no está en el servidor.");
+  if (!miembro.manageable || !i.guild.roles.cache.get(ROL_MUTE)?.editable)
     return i.editReply("No puedo moderar a ese usuario. Revisa la posición y los permisos de mi rol.");
 
   let minutos = 0;
@@ -309,7 +459,7 @@ async function sancionar(i) {
   }
 
   await enCola(usuario.id, async () => {
-    const sumados = { warn: 1, mute: 2, ban: 0 }[tipo];
+    const sumados = { warn: 1, mute: 2 }[tipo];
     const acciones = [];
     let total = null;
     let autoMute = 0;
@@ -324,26 +474,35 @@ async function sancionar(i) {
     try {
       const antes = leerPuntos(usuario.id);
       total = antes + sumados;
-      if (sumados) {
-        guardarDato(STORE_PUNTOS, usuario.id, total);
-        if (total >= PUNTOS_BAN) autoBan = true;
-        else autoMute = SANCIONES.filter(([p]) => antes < p && total >= p).pop()?.[1] || 0;
-      }
+      guardarDato(STORE_PUNTOS, usuario.id, total);
+      if (total >= PUNTOS_BAN) autoBan = true;
+      else autoMute = SANCIONES.filter(([p]) => antes < p && total >= p).pop()?.[1] || 0;
     } catch (e) {
       console.error("[Puntos]", e.message);
       acciones.push("ERROR: revisa puntos y sanción a mano");
     }
 
-    const aviso = (lineas) => mensajeSancion(`🔹 **Aviso de moderación de ${i.guild.name}**\n${lineas}\n**Razón:** ${reason}\n-# Si crees que es un error, contáctanos: ${LINK_CONTACTO}`);
+    const aviso = (lineas) => avisoModeracion(i.guild, lineas, reason);
     const estado = total === null ? "" : `\nPuntos totales: **${total}**`;
+    const principal = tipo === "mute" ? `Has sido **silenciado** por ${formatoDuracion(minutos)}.` : "Has recibido una **advertencia**.";
+    const puntosDM = `\nPuntos sumados: **${sumados}**${estado}`;
+    let solicitado = false;
 
-    if (tipo === "ban" || autoBan) {
-      // El DM va antes del ban: después ya no se puede enviar
-      dm = await mandarDM(usuario, aviso(`Has sido **baneado**.${estado}`));
-      await i.guild.members.ban(usuario.id, { reason: `${reason} | by ${i.user.tag}`.slice(0, 500) });
-      acciones.push(autoBan ? `Ban (${PUNTOS_BAN} puntos)` : "Ban");
-      try { olvidarMute(usuario.id); } catch (e) { console.error("[Mutes]", e.message); }
-    } else {
+    // Al llegar al límite no se banea: se pide aprobación
+    if (autoBan && !leerSolicitud(usuario.id)) {
+      try {
+        dm = await abrirSolicitud(i, usuario, miembro, `Llegó a ${total} puntos. ${reason}`.slice(0, 900), puntosDM);
+        solicitado = true;
+        acciones.push(`Solicitud de baneo (${PUNTOS_BAN} puntos)`);
+      } catch (e) {
+        console.error("[Solicitud]", e.message);
+        acciones.push("ERROR: no se envió la solicitud, usa /requestban");
+      }
+    } else if (autoBan) {
+      acciones.push("Ya tiene una solicitud de baneo pendiente");
+    }
+
+    if (!solicitado) {
       if (autoMute) {
         try {
           await silenciar(miembro, autoMute, `Reached ${total} points`);
@@ -354,9 +513,9 @@ async function sancionar(i) {
           autoMute = 0;
         }
       }
-      const lineas = [tipo === "mute" ? `Has sido **silenciado** por ${formatoDuracion(minutos)}.` : "Has recibido una **advertencia**."];
+      const lineas = [principal];
       if (autoMute) lineas.push(`Por acumular puntos tienes un mute de ${formatoDuracion(autoMute)}.`);
-      dm = await mandarDM(usuario, aviso(lineas.join("\n") + `\nPuntos sumados: **${sumados}**${estado}`));
+      dm = await mandarDM(usuario, aviso(lineas.join("\n") + puntosDM));
     }
 
     let casoId = "sin guardar";
@@ -365,9 +524,8 @@ async function sancionar(i) {
     } catch (e) { console.error("[Casos]", e.message); }
 
     const publico =
-      tipo === "ban" ? `🔨 <@${usuario.id}> ha sido baneado.`
-      : `${sumados === 1 ? "Se ha añadido 1 punto" : `Se han añadido ${sumados} puntos`} a <@${usuario.id}>.` +
-        (autoBan ? " Ha sido baneado por acumulación de puntos." : "") +
+      `${sumados === 1 ? "Se ha añadido 1 punto" : `Se han añadido ${sumados} puntos`} a <@${usuario.id}>.` +
+      (solicitado ? " Se ha enviado una solicitud de baneo por acumulación de puntos." : "") +
       `\n**Razón:** ${reason}`;
     await i.channel.send({ content: publico, allowedMentions: { parse: [] } }).catch((e) => console.error("[Publico]", e.message));
 
@@ -417,6 +575,7 @@ async function unmute(i) {
   if (!miembro.manageable) return i.editReply("No puedo moderar a ese usuario.");
 
   await enCola(usuario.id, async () => {
+    if (leerSolicitud(usuario.id)) return i.editReply("Tiene una solicitud de baneo pendiente: apruébenla o rechácenla primero.");
     // Por si quedó un aislamiento de antes de este cambio
     if (miembro.communicationDisabledUntilTimestamp > Date.now())
       await miembro.disableCommunicationUntil(null, `Unmute by ${i.user.tag}`).catch((e) => console.error("[Mutes]", e.message));
@@ -438,7 +597,7 @@ async function unban(i) {
     try { guardarCaso(usuario.id, "unban", reason, i.user); } catch (e) { console.error("[Casos]", e.message); }
     const puntos = leerPuntos(usuario.id);
     const registrado = await registrar(i, "/unban", [["Usuario", datosUsuario(usuario)], ["Razón", reason]]);
-    const alerta = puntos >= PUNTOS_BAN - 1 ? ` Tiene ${puntos} puntos: usa /unwarn o el próximo warn lo volverá a banear.` : "";
+    const alerta = puntos >= PUNTOS_BAN - 1 ? ` Tiene ${puntos} puntos: usa /unwarn o el próximo warn pedirá banearlo otra vez.` : "";
     await terminar(i, `<@${usuario.id}> fue desbaneado.`, registrado, alerta);
   });
 }
@@ -471,7 +630,7 @@ async function whois(i) {
       .setDescription(lista.join("\n") || "Sin moderaciones registradas.")
       .addFields(
         { name: "Puntos", value: `${puntos}/${PUNTOS_BAN}`, inline: true },
-        { name: "Estado", value: ban ? "Baneado" : muteado ? `Muteado hasta <t:${Math.floor(mutes[usuario.id].hasta / 1000)}:f>` : miembro ? "Activo" : "Fuera del servidor", inline: true },
+        { name: "Estado", value: ban ? "Baneado" : leerSolicitud(usuario.id) ? "Baneo pendiente de aprobación" : muteado ? `Muteado hasta <t:${Math.floor(mutes[usuario.id].hasta / 1000)}:f>` : miembro ? "Activo" : "Fuera del servidor", inline: true },
         { name: "Cuenta creada", value: fecha(usuario.createdTimestamp), inline: true },
         { name: "Se unió", value: miembro?.joinedTimestamp ? fecha(miembro.joinedTimestamp) : "N/A", inline: true },
         { name: "Roles", value: (roles || "Ninguno").slice(0, 1024) }
@@ -915,7 +1074,7 @@ const COMANDOS_MOD = {
   warn: { roles: STAFF, run: sancionar, description: "Advertir (+1 punto)", options: [USUARIO, RAZON] },
   mute: { roles: STAFF, run: sancionar, description: "Silenciar (+2 puntos)",
     options: [USUARIO, opcion(3, "time", "Ejemplo: 10m, 2h, 1d"), RAZON] },
-  ban: { roles: STAFF, run: sancionar, description: "Banear", options: [USUARIO, RAZON] },
+  requestban: { roles: STAFF, run: requestban, description: "Solicitar el baneo de un usuario", options: [USUARIO, RAZON] },
   unmute: { roles: STAFF, run: unmute, description: "Quitar un mute", options: [USUARIO] },
   unban: { roles: ALTOS, run: unban, description: "Desbanear", options: [USUARIO, RAZON] },
   unwarn: { roles: ALTOS, run: unwarn, description: "Quitar puntos",
@@ -1145,6 +1304,11 @@ client.on(Events.InteractionCreate, async (i) => {
       return await resolverCierre(i);
     }
 
+    if (i.isButton() && /^ban_(ok|no):/.test(i.customId)) {
+      await i.deferReply({ flags: oculto });
+      return await resolverBan(i);
+    }
+
     if (i.isStringSelectMenu() && i.customId === "color") {
       await i.deferReply({ flags: oculto });
       // Reinicia el menú para poder volver a elegir la misma opción
@@ -1154,7 +1318,7 @@ client.on(Events.InteractionCreate, async (i) => {
 
     if (i.isButton() && i.customId === "mis_puntos") {
       await i.deferReply({ flags: oculto });
-      return await i.editReply(`Tienes **${leerPuntos(i.user.id)}** puntos. Con ${PUNTOS_BAN} se aplica un ban.`);
+      return await i.editReply(`Tienes **${leerPuntos(i.user.id)}** puntos. Al llegar a ${PUNTOS_BAN} el equipo revisa un posible ban.`);
     }
   } catch (e) {
     console.error(e);
