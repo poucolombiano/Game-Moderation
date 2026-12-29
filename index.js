@@ -999,7 +999,41 @@ async function crearTicket(i, tipo) {
   });
 }
 
-// Envía un mensaje al otro lado, con sus archivos
+// Parte un texto largo en trozos que quepan en un mensaje normal (máximo 2000)
+function trozos(texto, max = 2000) {
+  const partes = [];
+  while (texto.length > max) {
+    let corte = Math.max(texto.lastIndexOf("\n", max), texto.lastIndexOf(" ", max));
+    if (corte < max / 2) corte = max;
+    partes.push(texto.slice(0, corte));
+    texto = texto.slice(corte).trimStart();
+  }
+  return texto ? [...partes, texto] : partes;
+}
+
+// Lo que escribe el usuario le llega al staff como mensaje normal, sin embed
+async function reenviarPlano(canal, mensaje) {
+  const nombre = mensaje.author.username.replace(/_/g, "\\_");
+  const cabecera = `> **${nombre}** / ${mensaje.author.id}`;
+  const archivos = [...mensaje.attachments.values()];
+  const enviarTodo = async (adjuntos, enlazados) => {
+    const partes = trozos([cabecera, mensaje.content, ...enlazados.map((a) => a.url)].filter(Boolean).join("\n"));
+    for (const [n, content] of partes.entries()) {
+      // Los archivos van junto con el último trozo
+      const files = n === partes.length - 1 ? adjuntos.map((a) => ({ attachment: a.url, name: a.name })) : [];
+      await canal.send({ content, files, allowedMentions: { parse: [] } });
+    }
+  };
+  const ligeros = archivos.filter((a) => a.size <= MAX_ARCHIVO);
+  try {
+    await enviarTodo(ligeros, archivos.filter((a) => a.size > MAX_ARCHIVO));
+  } catch (e) {
+    if (e.code !== 40005) throw e; // 40005 = archivos demasiado grandes
+    await enviarTodo([], archivos);
+  }
+}
+
+// Envía la respuesta del staff al usuario, con sus archivos
 async function reenviar(destino, mensaje, cabecera) {
   const archivos = [...mensaje.attachments.values()];
   const texto = `${cabecera}\n\n${mensaje.content}`.trim();
@@ -1039,7 +1073,7 @@ async function mensajeTicket(m) {
     try {
       if (porDM) {
         const canal = await client.channels.fetch(ticket.canal);
-        await reenviar(canal, m, `> **${m.author.username}** / ${m.author.id}`);
+        await reenviarPlano(canal, m);
       } else {
         const usuario = await client.users.fetch(userId);
         await reenviar(usuario, m, "> **Miembro anónimo del personal**");
