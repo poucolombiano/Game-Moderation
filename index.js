@@ -567,13 +567,12 @@ async function sancionar(i) {
     const menciones = (lista) => lista.map((r) => `<@${r.id}>`).join(", ");
     const sumados = PUNTOS_POR_TIPO[tipo];
     const solicitados = sancionados.filter((r) => r.solicitado);
-    const encabezadoPublico = tipo === "verbalwarn"
-      ? "Se ha dado una advertencia verbal"
-      : sumados === 1 ? "Se ha añadido 1 punto" : `Se han añadido ${sumados} puntos`;
-    const publico =
-      `${encabezadoPublico} a ${menciones(sancionados)}.` +
-      (solicitados.length ? ` Se ha enviado una solicitud de baneo por acumulación de puntos para ${menciones(solicitados)}.` : "") +
-      `\n**Razón:** ${reason}`;
+    // La advertencia verbal solo muestra lo que dijo el moderador
+    const publico = tipo === "verbalwarn"
+      ? `Un moderador ha dicho esto a ${menciones(sancionados)}:\n> ${reason}`
+      : `${sumados === 1 ? "Se ha añadido 1 punto" : `Se han añadido ${sumados} puntos`} a ${menciones(sancionados)}.` +
+        (solicitados.length ? ` Se ha enviado una solicitud de baneo por acumulación de puntos para ${menciones(solicitados)}.` : "") +
+        `\n**Razón:** ${reason}`;
     await i.channel.send({ content: publico, allowedMentions: { parse: [] } }).catch((e) => console.error("[Publico]", e.message));
   }
 
