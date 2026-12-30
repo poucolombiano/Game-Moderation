@@ -528,17 +528,21 @@ async function resolverBan(i) {
   });
 }
 
-// ── /warn /mute ──
+// ── /warn /mute /verbalwarn ──
 const MAX_USUARIOS_WARN = 5;
 // username, username2, ... username5
 const OPCIONES_USUARIO = Array.from({ length: MAX_USUARIOS_WARN }, (_, n) => (n ? `username${n + 1}` : "username"));
+// /verbalwarn usa user, user2, ... user5
+const OPCIONES_VERBAL = OPCIONES_USUARIO.map((n) => n.replace("username", "user"));
+// Puntos que suma cada comando (la advertencia verbal no suma)
+const PUNTOS_POR_TIPO = { warn: 1, mute: 2, verbalwarn: 0 };
 
 async function sancionar(i) {
   const tipo = i.commandName;
   const reason = i.options.getString("reason", true).slice(0, 900);
   // Si repiten a alguien, solo se sanciona una vez
   const usuarios = [...new Map(
-    OPCIONES_USUARIO.map((n) => i.options.getUser(n)).filter(Boolean).map((u) => [u.id, u])
+    (tipo === "verbalwarn" ? OPCIONES_VERBAL : OPCIONES_USUARIO).map((n) => i.options.getUser(n)).filter(Boolean).map((u) => [u.id, u])
   ).values()];
 
   let minutos = 0;
@@ -561,10 +565,13 @@ async function sancionar(i) {
   const sancionados = resultados.filter((r) => r.id);
   if (sancionados.length) {
     const menciones = (lista) => lista.map((r) => `<@${r.id}>`).join(", ");
-    const sumados = { warn: 1, mute: 2 }[tipo];
+    const sumados = PUNTOS_POR_TIPO[tipo];
     const solicitados = sancionados.filter((r) => r.solicitado);
+    const encabezadoPublico = tipo === "verbalwarn"
+      ? "Se ha dado una advertencia verbal"
+      : sumados === 1 ? "Se ha añadido 1 punto" : `Se han añadido ${sumados} puntos`;
     const publico =
-      `${sumados === 1 ? "Se ha añadido 1 punto" : `Se han añadido ${sumados} puntos`} a ${menciones(sancionados)}.` +
+      `${encabezadoPublico} a ${menciones(sancionados)}.` +
       (solicitados.length ? ` Se ha enviado una solicitud de baneo por acumulación de puntos para ${menciones(solicitados)}.` : "") +
       `\n**Razón:** ${reason}`;
     await i.channel.send({ content: publico, allowedMentions: { parse: [] } }).catch((e) => console.error("[Publico]", e.message));
@@ -581,11 +588,14 @@ async function sancionarUsuario(i, usuario, tipo, reason, minutos) {
   const error = problema(i, usuario, miembro);
   if (error) return fallo(error);
   if (!miembro) return fallo("Ese usuario no está en el servidor.");
-  if (!miembro.manageable || !i.guild.roles.cache.get(ROL_MUTE)?.editable)
+  // La advertencia verbal no toca roles, así que no necesita permisos sobre el usuario
+  if (tipo !== "verbalwarn" && (!miembro.manageable || !i.guild.roles.cache.get(ROL_MUTE)?.editable))
     return fallo("No puedo moderar a ese usuario. Revisa la posición y los permisos de mi rol.");
 
+  if (tipo === "verbalwarn") return advertirVerbal(i, usuario, reason);
+
   return enCola(usuario.id, async () => {
-    const sumados = { warn: 1, mute: 2 }[tipo];
+    const sumados = PUNTOS_POR_TIPO[tipo];
     const acciones = [];
     let total = null;
     let autoMute = 0;
@@ -660,6 +670,28 @@ async function sancionarUsuario(i, usuario, tipo, reason, minutos) {
       id: usuario.id,
       solicitado,
       linea: `✅ ${resumen} → <@${usuario.id}>.${dm ? "" : " (No recibió el DM.)"}${registrado ? "" : " ⚠️ No se pudo enviar el registro."}`,
+    };
+  });
+}
+
+// Advertencia verbal: avisa, guarda el caso y registra, sin puntos ni mutes
+function advertirVerbal(i, usuario, reason) {
+  return enCola(usuario.id, async () => {
+    const dm = await mandarDM(usuario, avisoModeracion(i.guild, "Has recibido una **advertencia verbal**.", reason));
+
+    let casoId = "sin guardar";
+    try {
+      casoId = guardarCaso(usuario.id, "advertencia verbal", reason, i.user);
+    } catch (e) { console.error("[Casos]", e.message); }
+
+    const registrado = await registrar(i, "/verbalwarn", [
+      ["Usuario", datosUsuario(usuario)], ["Acción", "Advertencia verbal"], ["Razón", reason],
+      ["Caso", casoId], ["DM", dm ? "Entregado" : "No se pudo entregar"],
+    ], usuario.id);
+
+    return {
+      id: usuario.id,
+      linea: `✅ Advertencia verbal → <@${usuario.id}>.${dm ? "" : " (No recibió el DM.)"}${registrado ? "" : " ⚠️ No se pudo enviar el registro."}`,
     };
   });
 }
@@ -1232,6 +1264,8 @@ const COMANDOS_MOD = {
     options: [USUARIO, opcion(4, "page", "Página del historial", { required: false, min_value: 1 })] },
   warn: { roles: STAFF, run: sancionar, description: "Advertir hasta a 5 usuarios (+1 punto)",
     options: [USUARIO, RAZON, ...OPCIONES_USUARIO.slice(1).map((n) => opcion(6, n, "Otro usuario", { required: false }))] },
+  verbalwarn: { roles: STAFF, run: sancionar, description: "Advertencia verbal a hasta 5 usuarios (sin puntos)",
+    options: [opcion(6, "user", "Usuario"), RAZON, ...OPCIONES_VERBAL.slice(1).map((n) => opcion(6, n, "Otro usuario", { required: false }))] },
   mute: { roles: STAFF, run: sancionar, description: "Silenciar (+2 puntos)",
     options: [USUARIO, opcion(3, "time", "Ejemplo: 10m, 2h, 1d"), RAZON] },
   requestban: { roles: STAFF, run: requestban, description: "Solicitar el baneo de un usuario", options: [USUARIO, RAZON] },
@@ -1563,3 +1597,4 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
+
