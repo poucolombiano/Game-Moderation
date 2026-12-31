@@ -1582,22 +1582,45 @@ const SEXUALES = lista(`
   burdel, prostibulo, teibolera, stripper, desnudista, porn, horny, nude, naked, dick pic, send nudes
 `);
 
+// ── Discriminatorias ──
+// "gay", "lesbiana", "trans", "autista" o "negro" no son insultos: solo cuentan dentro de una frase ofensiva
+const DISCRIMINATORIAS = [
+  ...lista(`marica, maricona, maricon, marika, marikon, mariconzon, joto, jotito, jotita, maraco, cochon, trava, travuco, travelo,
+    marimacha, marimacho, machorra, sidoso, sidosa, mongolito, mongolita, mogolico, mogolica, naco, naca, flaite, villero, villera,
+    patarrajado, patarrajada, indiorante, cabecita negra, sudaca, negrata, veneco, veneca, dyke, faggot, tranny`),
+  ...combinar(["eres un", "eres una", "sos un", "sos una", "maldito", "maldita", "pinche"],
+    lista(`mariquita, tortillera, lencha, playo, simio, autista, down, lisiado, lisiada, tullido, tullida`)),
+  ...lista(`vuelve a tu selva, regresate a tu pais, negro inmundo, negra inmunda, indio inmundo, india inmunda,
+    pareces un mono negro, los gays dan asco, odio a los gays, odio a los negros, odio a los indios, los negros dan asco`),
+];
+
+// ── Permitidas ──
+// Expresiones leves que no afectan a nadie de forma grave. Para permitir otra, agrégala aquí
+const PERMITIDAS = lista(`
+  wtf, shit, bullshit, shitty, joder, jodido, jodida, cojones, cagada, cagar, cagon, cagona, wea, weas, no mames, nomames,
+  tonto, tonta, bobo, boba, bruto, bruta, burro, burra, payaso, payasa, ridiculo, ridicula, patetico, patetica,
+  ignorante, analfabeto, analfabeta, baboso, babosa, cretino, cretina, mamarracho, mamarracha, majadero, mequetrefe, pelmazo,
+  papanatas, tarugo, zoquete, mentecato, zopenco, cenutrio, ceporro, botarate, gaznapiro, berzotas
+`);
+// También cubre las frases que terminan en una palabra permitida ("eres un payaso")
+const permitida = (p) => PERMITIDAS.some((x) => p === x || p.endsWith(` ${x}`));
+
 // ── Diminutivos, aumentativos y superlativos ──
 // Solo de raíces seguras: "perrita", "zorrito", "mariquita" o "penita" son palabras normales y no se generan
 const RAICES = lista(`idiota, estupido, estupida, pendejo, pendeja, puta, puto, mierda, cabron, cabrona, verga, culero, culera,
   pelotudo, pelotuda, boludo, boluda, tarado, tarada, huevon, huevona, guevon, weon, weona, malparido, malparida, hijueputa,
-  gonorrea, gilipolla, mamon, maricon, desgraciado, desgraciada, cagada, cagon, cretino, cretina, pirobo, piroba, sorete,
+  gonorrea, gilipolla, mamon, maricon, desgraciado, desgraciada, pirobo, piroba, sorete,
   subnormal, imbecil, coño, pajero, culiado, culiao, zunga de mierd, chingad, putead, mongolico, mongolica, pinga, pija`);
 // Variantes que no salen con la regla general
 const VARIANTES = lista(`
   idiotita, idiotilla, idiotazo, idiotaza, idiotisimo, idiotisima, imbecilito, imbecilita, imbecilazo, imbecilaza,
   estupidisimo, estupidisima, subnormalito, subnormalita, cabroncito, cabroncita, cabroncillo, cabroncete, mariconcito, mariconzuelo,
-  mariconazo, huevoncito, huevoncita, huevonazo, weoncito, mamoncito, cagoncito, soretito, coñito, coñete, joputa, joeputa,
+  mariconazo, huevoncito, huevoncita, huevonazo, weoncito, mamoncito, soretito, coñito, coñete, joputa, joeputa,
   hijueputica, hijueputita, hijueputazo, hijueputisimo, malparidito, malparidita, gonorreita, pendejete, pendejote, putilla, putillas,
   putica, putico, putuelo, putisimo, putaza, mierdica, mierdota, mierdecita, vergota, verguita, culito, culazo, culazos,
   culote de mierda, tetitas, tetotas, tetazas, penecito, pollon, pollona, pollaza, vaginita, nalgota, pichita, pichulita,
   gilipuertas, gilipollitas, tontopollas, pelotudito, taradito, taradita, imbecilin, estupidin, idiotin,
-  jodidisimo, follamigo, folladita, chingadito, chingaderita, culerito, culerita, perrazo de mierda
+  follamigo, folladita, chingadito, chingaderita, culerito, culerita, perrazo de mierda
 `);
 const esRaizVocal = (r) => /[oa]$/.test(r);
 const DERIVADAS = RAICES.filter(esRaizVocal).flatMap((r) => {
@@ -1609,8 +1632,9 @@ const DERIVADAS = RAICES.filter(esRaizVocal).flatMap((r) => {
     .concat((a ? ["ota", "aza", "isima"] : ["ote", "azo", "isimo"]).map((f) => (f.startsWith("i") ? ante : base) + f));
 });
 
-// Sin repetidos
-const PROHIBIDAS = [...new Set([...PALABRAS, ...SEXUALES, ...VARIANTES, ...DERIVADAS, ...FRASES])];
+// Sin repetidos y sin las permitidas
+const PROHIBIDAS = [...new Set([...PALABRAS, ...SEXUALES, ...DISCRIMINATORIAS, ...VARIANTES, ...DERIVADAS, ...FRASES])]
+  .filter((p) => !permitida(p));
 
 // Minúsculas, sin tildes, sin trucos tipo "m13rd4" o "i d i o t a"
 function normalizar(t) {
@@ -1639,7 +1663,7 @@ const patron = (frase) =>
 const unir = (l) => l.map(patron).join("|");
 const sueltas = PROHIBIDAS.filter((p) => !FRASES.includes(p));
 const FILTRO = new RegExp(
-  `(?<![\\p{L}\\p{N}])(?:(?:${unir(sueltas)})|(?<!(?<![\\p{L}\\p{N}])(?:no|nunca) )(?:${unir(FRASES)}))(?![\\p{L}\\p{N}])`, "u");
+  `(?<![\\p{L}\\p{N}])(?:(?:${unir(sueltas)})|(?<!(?<![\\p{L}\\p{N}])(?:no|nunca) )(?:${unir(FRASES.filter((p) => !permitida(p)))}))(?![\\p{L}\\p{N}])`, "u");
 
 const RESPUESTAS = [
   "No deberías decir eso! piu 💛",
@@ -1897,3 +1921,4 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
+
