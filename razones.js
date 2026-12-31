@@ -79,9 +79,14 @@ const sugerir = (escrito) => {
 
 const existe = (clave) => Object.hasOwn(RAZONES, clave);
 
-// Lo que se ve en el chat público, el historial y los registros
-const corta = (clave, detalle) =>
-  clave === "otro" ? detalle : `${RAZONES[clave].nombre}.${detalle ? ` ${detalle}` : ""}`;
+// Lo que se ve en el chat público, el historial y los registros: todo en un solo párrafo
+const corta = (clave, detalle) => {
+  if (clave === "otro") return detalle;
+  const r = RAZONES[clave];
+  // Se añade el punto final al detalle si el moderador no lo puso
+  const extra = detalle && `Detalle: ${detalle}${/[.!?…]$/.test(detalle) ? "" : "."}`;
+  return [`${r.nombre}.`, extra, r.que, r.porque, r.pide].filter(Boolean).join(" ");
+};
 
 const PUNTOS = {
   warn: "Por esta vez hemos añadido **un puntito** a tu cuenta.",
@@ -102,3 +107,4 @@ function larga(clave, tipo, detalle, link) {
 }
 
 module.exports = { sugerir, existe, corta, larga };
+
