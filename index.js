@@ -8,6 +8,7 @@ const {
   ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, PermissionFlagsBits, Partials,
 } = require("discord.js");
 const pollito = require("./pollito");
+const razones = require("./razones");
 
 const env = process.env;
 if (!env.DISCORD_TOKEN) { console.error("Falta la variable de entorno DISCORD_TOKEN"); process.exit(1); }
@@ -446,7 +447,9 @@ async function abrirSolicitud(i, usuario, miembro, razon, extraDM = "") {
 
 async function requestban(i) {
   const usuario = i.options.getUser("username", true);
-  const reason = i.options.getString("reason", true).slice(0, 900);
+  const motivo = leerMotivo(i);
+  if (motivo.error) return i.editReply(motivo.error);
+  const reason = motivo.corta.slice(0, 900);
   const miembro = await i.guild.members.fetch({ user: usuario.id, force: true }).catch(() => null);
 
   const error = problema(i, usuario, miembro);
@@ -528,6 +531,22 @@ async function resolverBan(i) {
   });
 }
 
+// ── Motivos predefinidos (razones.js) ──
+// Devuelve el motivo elegido, o un "error" si no se puede usar
+function leerMotivo(i) {
+  const clave = i.options.getString("reason", true);
+  const detalle = i.options.getString("detalle")?.trim() || "";
+  if (!razones.existe(clave)) return { error: "Elige una razón de la lista de sugerencias." };
+  if (clave === "otro" && !detalle) return { error: "Si eliges \"Otro\", escribe el motivo en la opción detalle." };
+  return { clave, detalle, corta: razones.corta(clave, detalle) };
+}
+
+// DM largo de la sanción; "extra" añade la duración y los puntos totales
+function dmSancion(i, tipo, extra = "") {
+  const { clave, detalle } = leerMotivo(i);
+  return mensajeSancion(razones.larga(clave, tipo, detalle, LINK_CONTACTO) + extra);
+}
+
 // ── /warn /mute /verbalwarn ──
 const MAX_USUARIOS_WARN = 5;
 // username, username2, ... username5
@@ -539,7 +558,9 @@ const PUNTOS_POR_TIPO = { warn: 1, mute: 2, verbalwarn: 0 };
 
 async function sancionar(i) {
   const tipo = i.commandName;
-  const reason = i.options.getString("reason", true).slice(0, 900);
+  const motivo = leerMotivo(i);
+  if (motivo.error) return i.editReply(motivo.error);
+  const reason = motivo.corta;
   // Si repiten a alguien, solo se sanciona una vez
   const usuarios = [...new Map(
     (tipo === "verbalwarn" ? OPCIONES_VERBAL : OPCIONES_USUARIO).map((n) => i.options.getUser(n)).filter(Boolean).map((u) => [u.id, u])
@@ -617,9 +638,7 @@ async function sancionarUsuario(i, usuario, tipo, reason, minutos) {
       acciones.push("ERROR: revisa puntos y sanción a mano");
     }
 
-    const aviso = (lineas) => avisoModeracion(i.guild, lineas, reason);
     const estado = total === null ? "" : `\nPuntos totales: **${total}**`;
-    const principal = tipo === "mute" ? `Has sido **silenciado** por ${formatoDuracion(minutos)}.` : "Has recibido una **advertencia**.";
     const puntosDM = `\nPuntos sumados: **${sumados}**${estado}`;
     let solicitado = false;
 
@@ -648,9 +667,11 @@ async function sancionarUsuario(i, usuario, tipo, reason, minutos) {
           autoMute = 0;
         }
       }
-      const lineas = [principal];
-      if (autoMute) lineas.push(`Por acumular puntos tienes un mute de ${formatoDuracion(autoMute)}.`);
-      dm = await mandarDM(usuario, aviso(lineas.join("\n") + puntosDM));
+      let extra = "";
+      if (tipo === "mute") extra += `\nDuración del silencio: **${formatoDuracion(minutos)}**`;
+      if (autoMute) extra += `\nPor acumular puntos tienes un mute de **${formatoDuracion(autoMute)}**.`;
+      if (total !== null) extra += `\nPuntos totales: **${total}**`;
+      dm = await mandarDM(usuario, dmSancion(i, tipo, extra ? `\n${extra}` : ""));
     }
 
     let casoId = "sin guardar";
@@ -676,7 +697,7 @@ async function sancionarUsuario(i, usuario, tipo, reason, minutos) {
 // Advertencia verbal: avisa, guarda el caso y registra, sin puntos ni mutes
 function advertirVerbal(i, usuario, reason) {
   return enCola(usuario.id, async () => {
-    const dm = await mandarDM(usuario, avisoModeracion(i.guild, "Has recibido una **advertencia verbal**.", reason));
+    const dm = await mandarDM(usuario, dmSancion(i, "verbalwarn"));
 
     let casoId = "sin guardar";
     try {
@@ -1269,17 +1290,20 @@ async function post(i) {
 const opcion = (type, name, description, extra = {}) => ({ type, name, description, required: true, ...extra });
 const USUARIO = opcion(6, "username", "Usuario");
 const RAZON = opcion(3, "reason", "Razón");
+// Razón con sugerencias (warn, verbalwarn, mute y requestban)
+const RAZON_LISTA = opcion(3, "reason", "Elige el motivo (escribe para buscar)", { autocomplete: true });
+const DETALLE = opcion(3, "detalle", "Qué pasó exactamente (obligatorio con \"Otro\")", { required: false, max_length: 700 });
 
 const COMANDOS_MOD = {
   whois: { roles: STAFF, run: whois, description: "Información y moderaciones de un usuario",
     options: [USUARIO, opcion(4, "page", "Página del historial", { required: false, min_value: 1 })] },
   warn: { roles: STAFF, run: sancionar, description: "Advertir hasta a 5 usuarios (+1 punto)",
-    options: [USUARIO, RAZON, ...OPCIONES_USUARIO.slice(1).map((n) => opcion(6, n, "Otro usuario", { required: false }))] },
+    options: [USUARIO, RAZON_LISTA, DETALLE, ...OPCIONES_USUARIO.slice(1).map((n) => opcion(6, n, "Otro usuario", { required: false }))] },
   verbalwarn: { roles: STAFF, run: sancionar, description: "Advertencia verbal a hasta 5 usuarios (sin puntos)",
-    options: [opcion(6, "user", "Usuario"), RAZON, ...OPCIONES_VERBAL.slice(1).map((n) => opcion(6, n, "Otro usuario", { required: false }))] },
+    options: [opcion(6, "user", "Usuario"), RAZON_LISTA, DETALLE, ...OPCIONES_VERBAL.slice(1).map((n) => opcion(6, n, "Otro usuario", { required: false }))] },
   mute: { roles: STAFF, run: sancionar, description: "Silenciar (+2 puntos)",
-    options: [USUARIO, opcion(3, "time", "Ejemplo: 10m, 2h, 1d"), RAZON] },
-  requestban: { roles: STAFF, run: requestban, description: "Solicitar el baneo de un usuario", options: [USUARIO, RAZON] },
+    options: [USUARIO, opcion(3, "time", "Ejemplo: 10m, 2h, 1d"), RAZON_LISTA, DETALLE] },
+  requestban: { roles: STAFF, run: requestban, description: "Solicitar el baneo de un usuario", options: [USUARIO, RAZON_LISTA, DETALLE] },
   unmute: { roles: STAFF, run: unmute, description: "Quitar un mute", options: [USUARIO] },
   unban: { roles: ALTOS, run: unban, description: "Desbanear", options: [USUARIO, RAZON] },
   unwarn: { roles: ALTOS, run: unwarn, description: "Quitar puntos",
@@ -1786,6 +1810,9 @@ setInterval(() => {
 
 // ── Discord ──
 client.on(Events.InteractionCreate, async (i) => {
+  // Sugerencias mientras se escribe la razón
+  if (i.isAutocomplete())
+    return void i.respond(razones.sugerir(i.options.getFocused())).catch((e) => console.error("[Sugerencias]", e.message));
   console.log("[Interacción]", i.customId ?? i.commandName, Date.now() - i.createdTimestamp, "ms");
   try {
     if (i.isChatInputCommand()) {
@@ -1921,4 +1948,5 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
+
 
