@@ -70,10 +70,11 @@ const limpiar = (t) => t.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 // Sugerencias mientras el moderador escribe (Discord muestra máximo 25)
 const sugerir = (escrito) => {
   const b = limpiar(escrito);
-  return Object.entries(RAZONES)
-    .filter(([, r]) => limpiar(`${r.nombre} ${r.que}`).includes(b))
-    .slice(0, 25)
-    .map(([value, r]) => ({ name: r.nombre, value }));
+  const encontradas = Object.entries(RAZONES)
+    .filter(([clave, r]) => clave !== "otro" && limpiar(`${r.nombre} ${r.que}`).includes(b))
+    .slice(0, 24);
+  // "Otro" siempre aparece al final
+  return [...encontradas, ["otro", RAZONES.otro]].map(([value, r]) => ({ name: r.nombre, value }));
 };
 
 const existe = (clave) => Object.hasOwn(RAZONES, clave);
@@ -101,4 +102,3 @@ function larga(clave, tipo, detalle, link) {
 }
 
 module.exports = { sugerir, existe, corta, larga };
-
