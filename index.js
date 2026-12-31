@@ -846,6 +846,18 @@ async function mensaje(i) {
   await terminar(i, dm ? "Mensaje enviado." : "No se pudo enviar: tiene los DM cerrados o no comparte servidor.", registrado);
 }
 
+// ── /decir ──
+// El bot publica el texto como si fuera suyo; quién lo usó solo queda en los logs
+async function decir(i) {
+  const contenido = i.options.getString("mensaje", true);
+  // Sin menciones: así nadie puede usar al bot para avisar a @everyone o a roles
+  await i.channel.send({ content: contenido, allowedMentions: { parse: [] } });
+  const campos = [["Mensaje", contenido.slice(0, 1024)]];
+  if (contenido.length > 1024) campos.push(["Mensaje (continuación)", contenido.slice(1024)]);
+  const registrado = await registrar(i, "/decir", campos);
+  await terminar(i, "Mensaje publicado.", registrado);
+}
+
 // ── /clear /slowmode /closeall /openall ──
 async function clear(i) {
   const cantidad = i.options.getInteger("amount", true);
@@ -1277,6 +1289,8 @@ const COMANDOS_MOD = {
     options: [USUARIO, opcion(3, "id", "ID del caso (ver /whois)")] },
   mensaje: { roles: STAFF, run: mensaje, description: "Mensaje anónimo del staff por DM",
     options: [opcion(6, "user", "Usuario"), opcion(3, "mensaje", "Mensaje", { max_length: 1500 })] },
+  decir: { roles: STAFF, run: decir, description: "El bot dice tu mensaje en este canal",
+    options: [opcion(3, "mensaje", "Lo que dirá el bot", { max_length: 2000 })] },
   clear: { roles: STAFF, run: clear, description: "Borrar mensajes de este canal",
     options: [opcion(4, "amount", "Cantidad (1-100)", { min_value: 1, max_value: 100 }), opcion(6, "username", "Solo de este usuario", { required: false })] },
   slowmode: { roles: STAFF, run: slowmode, description: "Modo lento en este canal", options: [opcion(3, "time", "off, 10s, 5m, 1h")] },
@@ -1596,4 +1610,3 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
-
