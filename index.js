@@ -1645,7 +1645,10 @@ const RESPUESTAS = [
 // Devuelve true si el mensaje tenía algo prohibido
 async function filtrar(m) {
   if (!m.guildId || m.system || !m.author || m.author.bot || !m.content) return false;
-  if (!FILTRO.test(normalizar(m.content))) return false;
+  const malo = FILTRO.test(normalizar(m.content));
+  // Diagnóstico temporal (no guarda el texto): quitar cuando el filtro funcione
+  console.log(`[Filtro] canal ${m.channelId}: prohibido=${malo} puedoBorrar=${m.deletable}`);
+  if (!malo) return false;
   try {
     await m.delete();
   } catch (e) {
@@ -1797,4 +1800,3 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
-
