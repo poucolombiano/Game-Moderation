@@ -1485,7 +1485,7 @@ async function elegirColor(i) {
 // No guarda nada: detecta, borra, responde y borra la respuesta a los 5 s
 const BORRAR_RESPUESTA_MS = 5000;
 // Regla para evitar falsos positivos: una palabra con uso normal ("perro", "polla", "inútil",
-// "retrasado", "zorra") no se bloquea sola, solo dentro de una frase ofensiva
+// "retrasado") no se bloquea sola, solo dentro de una frase ofensiva
 // Se escriben en minúsculas y sin tildes (la ñ sí se respeta). Una por coma
 const lista = (t) => t.split(",").map((x) => x.trim()).filter(Boolean);
 // Une cada inicio con cada final: combinar(["eres un"], ["burro"]) -> "eres un burro"
@@ -1494,7 +1494,7 @@ const combinar = (inicios, finales) => inicios.flatMap((a) => finales.map((b) =>
 const PALABRAS = lista(`
   idiota, idiotez, imbecil, imbecilidad, estupido, estupida, estupidez, pendejo, pendeja, pendejada, malparido, malparida,
   hijueputa, hijuepvta, jueputa, hijoputa, hijaputa, hijodeputa, hijadeputa, hijueperra, jueperra, hpta, hdp, hdlgp, hijodelagranputa,
-  puta, puto, putada, putazo, putiza, putear, puteada, emputado, emputada, emputar, reputisima, putisima, putero, putona, putita, putito,
+  perra, zorra, puta, puto, putada, putazo, putiza, putear, puteada, emputado, emputada, emputar, reputisima, putisima, putero, putona, putita, putito,
   mierda, mierdero, mierdoso, mierdosa, mierdecilla, comemierda, come mierda, mrd,
   cabron, cabrona, cabronazo, encabronado, encabronada,
   gilipollas, gilipollez, soplapollas, comepollas, pollon,
@@ -1517,7 +1517,15 @@ const PALABRAS = lista(`
   sudaca, negrata, veneco, veneca, travelo, marimacho, 
   nigger, nigga, faggot, fag, retarded, tranny, chink,
   fuck, fucking, fucker, fucked, motherfucker, fck, fuk, shit, bullshit, shitty, bitch, btch, asshole, dumbass, jackass, bastard,
-  dickhead, cocksucker, pussy, whore, slut, cunt, wtf, stfu, gtfo, kys
+  dickhead, cocksucker, pussy, whore, slut, cunt, wtf, stfu, gtfo, kys,
+  idiotazo, imbecilazo, pendejete, pendejazo, pendejear, tontopollas, gilipuertas, mentecato, zopenco, cenutrio, ceporro, botarate,
+  gaznapiro, berzotas, cretino, cretina, zoquete, mequetrefe, mamarracho, mamarracha, malnacido, malnacida,
+  pirobo, piroba, culicagado, culicagada, carechimbo, carechucha, pichurria, hijueputez, malparidez, huevonazo, guevonada,
+  lambeculos, lameculo, chupamedias, chupaverga, comevergas, tragaleche, chupamelo, mamamela,
+  cagada, cagar, cagon, cagona, sorete, orto, chota, trolo, trola, wea, weas, cerote, coñoemadre, conchasumare, csmr,
+  la concha de la lora, concha tu madre, no mames, nomames, chingue, chinguen, chinguese, chingaquedito, culerada, vergudo,
+  singar, mamaguebo, mogolico, mogolica, mongolo, sidoso, sidosa, joto, machorra, muerdealmohadas, sopanucas, niga,
+  felacion, cunnilingus, sodomia, sodomizar, zoofilia, necrofilia, dildo, nudes, blowjob, handjob, cumshot, creampie, gangbang, milf, bdsm
 `);
 
 // Palabras que solas son normales, pero dirigidas a alguien son un insulto
@@ -1557,8 +1565,35 @@ const FRASES = [
   `),
 ];
 
+// ── Diminutivos, aumentativos y superlativos ──
+// Solo de raíces seguras: "perrita", "zorrito", "mariquita" o "penita" son palabras normales y no se generan
+const RAICES = lista(`idiota, estupido, estupida, pendejo, pendeja, puta, puto, mierda, cabron, cabrona, verga, culero, culera,
+  pelotudo, pelotuda, boludo, boluda, tarado, tarada, huevon, huevona, guevon, weon, weona, malparido, malparida, hijueputa,
+  gonorrea, gilipolla, mamon, maricon, desgraciado, desgraciada, cagada, cagon, cretino, cretina, pirobo, piroba, sorete,
+  subnormal, imbecil, coño, pajero, culiado, culiao, zunga de mierd, chingad, putead, mongolico, mongolica`);
+// Variantes que no salen con la regla general
+const VARIANTES = lista(`
+  idiotita, idiotilla, idiotazo, idiotaza, idiotisimo, idiotisima, imbecilito, imbecilita, imbecilazo, imbecilaza,
+  estupidisimo, estupidisima, subnormalito, subnormalita, cabroncito, cabroncita, cabroncillo, cabroncete, mariconcito, mariconzuelo,
+  mariconazo, huevoncito, huevoncita, huevonazo, weoncito, mamoncito, cagoncito, soretito, coñito, coñete, joputa, joeputa,
+  hijueputica, hijueputita, hijueputazo, hijueputisimo, malparidito, malparidita, gonorreita, pendejete, pendejote, putilla, putillas,
+  putica, putico, putuelo, putisimo, putaza, mierdica, mierdota, mierdecita, vergota, verguita, culito, culazo, culazos,
+  culote de mierda, tetitas, tetotas, tetazas, penecito, pollon, pollona, pollaza, vaginita, nalgota, pichita, pichulita,
+  gilipuertas, gilipollitas, tontopollas, pelotudito, taradito, taradita, imbecilin, estupidin, idiotin,
+  jodidisimo, follamigo, folladita, chingadito, chingaderita, culerito, culerita, perrazo de mierda
+`);
+const esRaizVocal = (r) => /[oa]$/.test(r);
+const DERIVADAS = RAICES.filter(esRaizVocal).flatMap((r) => {
+  const base = r.slice(0, -1);
+  const a = r.endsWith("a");
+  // "verga" -> "verguita": la g necesita u antes de la i
+  const ante = base.endsWith("g") ? `${base}u` : base.endsWith("c") ? `${base.slice(0, -1)}qu` : base;
+  return (a ? ["ita", "illa"] : ["ito", "illo"]).map((f) => ante + f)
+    .concat((a ? ["ota", "aza", "isima"] : ["ote", "azo", "isimo"]).map((f) => (f.startsWith("i") ? ante : base) + f));
+});
+
 // Sin repetidos
-const PROHIBIDAS = [...new Set([...PALABRAS, ...FRASES])];
+const PROHIBIDAS = [...new Set([...PALABRAS, ...VARIANTES, ...DERIVADAS, ...FRASES])];
 
 // Minúsculas, sin tildes, sin trucos tipo "m13rd4" o "i d i o t a"
 function normalizar(t) {
@@ -1645,10 +1680,7 @@ const RESPUESTAS = [
 // Devuelve true si el mensaje tenía algo prohibido
 async function filtrar(m) {
   if (!m.guildId || m.system || !m.author || m.author.bot || !m.content) return false;
-  const malo = FILTRO.test(normalizar(m.content));
-  // Diagnóstico temporal (no guarda el texto): quitar cuando el filtro funcione
-  console.log(`[Filtro] canal ${m.channelId}: prohibido=${malo} puedoBorrar=${m.deletable}`);
-  if (!malo) return false;
+  if (!FILTRO.test(normalizar(m.content))) return false;
   try {
     await m.delete();
   } catch (e) {
@@ -1663,6 +1695,53 @@ async function filtrar(m) {
   setTimeout(() => aviso.delete().catch(() => {}), BORRAR_RESPUESTA_MS);
   return true;
 }
+
+// ── Anti-spam ──
+// 5 mensajes o más en 5 segundos: se borran desde el quinto. Solo se guarda en memoria
+const SPAM_MENSAJES = 5;
+const SPAM_VENTANA_MS = 5000;
+const recientes = new Map(); // { userId: { tiempos, avisado } }
+const RESPUESTAS_SPAM = [
+  "Frena esos deditos, piu 💛",
+  "¿Te pagan por mensaje?, piu 💛",
+  "Respira entre mensaje y mensaje, piu 💛",
+  "El teclado pidió vacaciones, piu 💛",
+  "Uno a la vez, velocista, piu 💛",
+  "Mis alitas no leen tan rápido, piu 💛",
+  "Qué afán tan grande, piu 💛",
+  "¿Todo eso no cabía en uno?, piu 💛",
+  "Modo metralleta desactivado, piu 💛",
+  "El chat no se va a ir, piu 💛",
+  "Guarda algo para mañana, piu 💛",
+  "Récord mundial... de spam, piu 💛",
+  "Menos ráfaga, más calma, piu 💛",
+  "Ya te leímos, prometido, piu 💛",
+  "Uy, se te pegó el Enter, piu 💛",
+];
+
+// Devuelve true si el mensaje era spam
+async function antiSpam(m) {
+  if (!m.guildId || m.system || m.author.bot) return false;
+  const dato = recientes.get(m.author.id) || { tiempos: [], avisado: 0 };
+  const ahora = m.createdTimestamp;
+  dato.tiempos = [...dato.tiempos.filter((t) => ahora - t < SPAM_VENTANA_MS), ahora];
+  recientes.set(m.author.id, dato);
+  if (dato.tiempos.length < SPAM_MENSAJES) return false;
+
+  await m.delete().catch((e) => console.error("[Spam]", e.message));
+  // Un solo aviso por ráfaga, para que el bot no haga spam también
+  if (ahora - dato.avisado < SPAM_VENTANA_MS) return true;
+  dato.avisado = ahora;
+  const respuesta = RESPUESTAS_SPAM[Math.floor(Math.random() * RESPUESTAS_SPAM.length)];
+  const aviso = await m.channel.send({ content: `<@${m.author.id}> ${respuesta}`, allowedMentions: { users: [m.author.id] } });
+  setTimeout(() => aviso.delete().catch(() => {}), BORRAR_RESPUESTA_MS);
+  return true;
+}
+
+// Limpia cada minuto a quienes ya no están escribiendo
+setInterval(() => {
+  for (const [id, d] of recientes) if (Date.now() - d.tiempos.at(-1) > 60000) recientes.delete(id);
+}, 60000).unref();
 
 // ── Discord ──
 client.on(Events.InteractionCreate, async (i) => {
@@ -1733,7 +1812,8 @@ client.on(Events.InteractionCreate, async (i) => {
 client.on(Events.MessageCreate, (m) => mensajeTicket(m).catch((e) => console.error("[Ticket]", e.message)));
 client.on(Events.MessageCreate, async (m) => {
   if (buscarTicket(m.channelId)) return; // en los tickets no, para que no se mezcle
-  // Un mensaje borrado por el filtro no da XP ni activa al pollito
+  // Un mensaje borrado por spam o por el filtro no da XP ni activa al pollito
+  if (await antiSpam(m).catch((e) => console.error("[Spam]", e.message))) return;
   if (await filtrar(m).catch((e) => console.error("[Filtro]", e.message))) return;
   pollito(m).catch((e) => console.error("[Pollito]", e.message));
   niveles.ganarXp(m).catch((e) => console.error("[Niveles]", e.message));
@@ -1800,3 +1880,4 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
+
