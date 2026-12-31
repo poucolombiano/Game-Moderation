@@ -1565,12 +1565,29 @@ const FRASES = [
   `),
 ];
 
+// ── Sexuales por país (Latinoamérica) ──
+// Fuera a propósito por tener uso normal: pájaro, paloma, bicho, chile, pico, pito, concha, coger, tirar,
+// rapar, cachar, chocho, cuca, toto, pechos, senos, arrecho. Algunas solo cuentan dentro de una frase
+const SEXUALES = lista(`
+  sexo, sexting, sexy, tener sexo, coito, fornicar, fornicando, fornicacion, copular, ereccion, condon,
+  pinga, pingon, pija, pijudo, picho, verga parada, miembro viril, huevos peludos, cojones,
+  chichis, bubis, boobs, pezon, pezones, tetas grandes, panocha, crica, chichar, chichando, chichamos,
+  garchar, garchando, garche, garchamos, chimar, chimando, singando, singamos, culeando, culiando, culiame, culeame,
+  cogeme, cojeme, te quiero coger, quiero coger contigo, vamos a coger, vamos a culiar, vamos a culear, vamos a follar,
+  quiero tirar contigo, vamos a rapar contigo, echar un polvo, echamos un polvo, mojar la chaucha,
+  mamame, mamala, mamarla, mamada de, chupame el pene, chupame la pinga, chupame la pija, chupame el pico, chupa el pico,
+  chupame las bolas, mamame las bolas, metemela, metertela, hacerme una paja, hacerte una paja, me hice una paja,
+  jalarmela, jalartela, jalarsela, masturbandome, masturbandote,
+  encuerate, empelotate, desnudate, quitate la ropa, sexo oral, sexo anal, foto desnudo, foto desnuda, fotos desnudas,
+  burdel, prostibulo, teibolera, stripper, desnudista, porn, horny, nude, naked, dick pic, send nudes
+`);
+
 // ── Diminutivos, aumentativos y superlativos ──
 // Solo de raíces seguras: "perrita", "zorrito", "mariquita" o "penita" son palabras normales y no se generan
 const RAICES = lista(`idiota, estupido, estupida, pendejo, pendeja, puta, puto, mierda, cabron, cabrona, verga, culero, culera,
   pelotudo, pelotuda, boludo, boluda, tarado, tarada, huevon, huevona, guevon, weon, weona, malparido, malparida, hijueputa,
   gonorrea, gilipolla, mamon, maricon, desgraciado, desgraciada, cagada, cagon, cretino, cretina, pirobo, piroba, sorete,
-  subnormal, imbecil, coño, pajero, culiado, culiao, zunga de mierd, chingad, putead, mongolico, mongolica`);
+  subnormal, imbecil, coño, pajero, culiado, culiao, zunga de mierd, chingad, putead, mongolico, mongolica, pinga, pija`);
 // Variantes que no salen con la regla general
 const VARIANTES = lista(`
   idiotita, idiotilla, idiotazo, idiotaza, idiotisimo, idiotisima, imbecilito, imbecilita, imbecilazo, imbecilaza,
@@ -1593,7 +1610,7 @@ const DERIVADAS = RAICES.filter(esRaizVocal).flatMap((r) => {
 });
 
 // Sin repetidos
-const PROHIBIDAS = [...new Set([...PALABRAS, ...VARIANTES, ...DERIVADAS, ...FRASES])];
+const PROHIBIDAS = [...new Set([...PALABRAS, ...SEXUALES, ...VARIANTES, ...DERIVADAS, ...FRASES])];
 
 // Minúsculas, sin tildes, sin trucos tipo "m13rd4" o "i d i o t a"
 function normalizar(t) {
@@ -1880,4 +1897,3 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
-
