@@ -1481,6 +1481,186 @@ async function elegirColor(i) {
   });
 }
 
+// ── Filtro de palabras ──
+// No guarda nada: detecta, borra, responde y borra la respuesta a los 5 s
+const BORRAR_RESPUESTA_MS = 5000;
+// Regla para evitar falsos positivos: una palabra con uso normal ("perro", "polla", "inútil",
+// "retrasado", "zorra") no se bloquea sola, solo dentro de una frase ofensiva
+// Se escriben en minúsculas y sin tildes (la ñ sí se respeta). Una por coma
+const lista = (t) => t.split(",").map((x) => x.trim()).filter(Boolean);
+// Une cada inicio con cada final: combinar(["eres un"], ["burro"]) -> "eres un burro"
+const combinar = (inicios, finales) => inicios.flatMap((a) => finales.map((b) => `${a} ${b}`));
+
+const PALABRAS = lista(`
+  idiota, idiotez, imbecil, imbecilidad, estupido, estupida, estupidez, pendejo, pendeja, pendejada, malparido, malparida,
+  hijueputa, hijuepvta, jueputa, hijoputa, hijaputa, hijodeputa, hijadeputa, hijueperra, jueperra, hpta, hdp, hdlgp, hijodelagranputa,
+  puta, puto, putada, putazo, putiza, putear, puteada, emputado, emputada, emputar, reputisima, putisima, putero, putona, putita, putito,
+  mierda, mierdero, mierdoso, mierdosa, mierdecilla, comemierda, come mierda, mrd,
+  cabron, cabrona, cabronazo, encabronado, encabronada,
+  gilipollas, gilipollez, soplapollas, comepollas, pollon,
+  mamaguevo, mamahuevo, mamagueva, mamabicho, mamavergas, mamaverga, mamapollas, mamada, lamehuevos, lameculos, chupapollas, chupavergas, chupamela,
+  maricon, maricona, marica, mariconada, mariquita de mierda, 
+  gonorrea, gonorriento, gonorrienta, careverga, carechimba, caremonda, carepicha, careculo, caraculo, carapolla, mondongudo de mierda,
+  verga, vergazo, vergon, vrg, alv,
+  culero, culera, culiao, culiado, culiada, culear, culiar, qliao, qlo,
+  pelotudo, pelotuda, boludo, boluda, boludez, forro de mierda, conchudo, conchuda, conchetumare, conchesumare, conchatumadre, conchetumadre, ctm, csm, ptm, ptmr, chtm,
+  tarado, tarada, subnormal, mongolico, mongolica, retrasado mental, retrasada mental, anormal de mierda,
+  desgraciado, desgraciada, infeliz de mierda, baboso de mierda,
+  huevon, huevona, guevon, guevona, weon, weona, aweonao, ahuevonado, aguevado,
+  chingar, chingada, chingado, chingadera, chingon, chingas, chinga tu madre, chingatumadre,
+  pinche puto, verguiza, verguero,
+  zunga de mierda, picha, pichula, poronga, pene, penes, vagina, vulva, clitoris, testiculos de mierda, escroto, semen, eyacular, eyaculacion,
+  culo, culon, culona, tetas, tetona, nalgona, coño, coñazo, joder, jodete, jodanse, jodido, jodida,
+  follar, follada, follame, follando, follador, masturbar, masturbate, masturbacion, masturbarse, masturbando, pajero, pajillero,
+  porno, pornografia, pornografico, hentai, xvideos, pornhub, xnxx, onlyfans, orgasmo, orgia, prostituta, prostituto, ramera, fulana de mierda, perra de mierda,
+  cachondo, cachonda, calenton de mierda, pedofilo, pedofila, pederasta,
+  sudaca, negrata, veneco, veneca, travelo, marimacho, 
+  nigger, nigga, faggot, fag, retarded, tranny, chink,
+  fuck, fucking, fucker, fucked, motherfucker, fck, fuk, shit, bullshit, shitty, bitch, btch, asshole, dumbass, jackass, bastard,
+  dickhead, cocksucker, pussy, whore, slut, cunt, wtf, stfu, gtfo, kys
+`);
+
+// Palabras que solas son normales, pero dirigidas a alguien son un insulto
+const APODOS_EL = lista(`inutil, estorbo, fracasado, perdedor, payaso, ridiculo, patetico, asqueroso, cerdo, puerco, marrano, burro,
+  perro, zorro, sapo, rata, gusano, parasito, lacra, despojo, engendro, aborto, adefesio, esperpento, mediocre, ignorante, analfabeto,
+  bruto, tonto, retrasado, mongol, enfermo de mierda, maldito, miserable, don nadie, bueno para nada, cero a la izquierda, mantenido,
+  arrastrado, lambon, lamebotas, sinverguenza, baboso, tarugo, zoquete, cretino, majadero, mequetrefe, pelmazo, papanatas, mamarracho, malnacido`);
+const APODOS_ELLA = lista(`inutil, fracasada, perdedora, payasa, ridicula, patetica, asquerosa, cerda, puerca, marrana, burra,
+  perra, zorra, sapa, rata, gusana, parasita, lacra, engendra, aborto, adefesio, mediocre, ignorante, analfabeta, bruta, tonta, retrasada,
+  maldita, miserable, don nadie, buena para nada, cero a la izquierda, mantenida, arrastrada, lambona, sinverguenza, babosa, cretina,
+  mamarracha, malnacida, cualquiera, regalada, facil, golfa`);
+const BASURA = lista(`basura, porqueria, escoria, plaga, desgracia, verguenza, decepcion, mugre`);
+
+const FRASES = [
+  ...combinar(["eres un", "sos un", "eres tan", "maldito"], APODOS_EL),
+  ...combinar(["eres una", "sos una", "maldita"], APODOS_ELLA),
+  ...combinar(["eres una", "sos una", "pedazo de"], BASURA),
+  ...combinar(["te voy a", "te vamos a", "voy a", "vamos a"], lista(`matarte, apuñalarte, ahorcarte, violarte, golpearte, partirte la cara, romperte la cara`))
+    .filter((f) => !f.startsWith("te ")),
+  ...combinar(["te voy a", "te vamos a"], lista(`matar, apuñalar, ahorcar, violar, golpear, linchar, partir la cara, romper la cara,
+    romper la madre, partir la madre, dar una paliza, hacer daño, doxear, doxxear, hackear la cuenta`)),
+  ...combinar(["ojala te", "ojala se te"], lista(`mueras, maten, atropellen, muera la familia`)),
+  ...lista(`
+    mereces morir, deberias morirte, deberias suicidarte, suicidate, matate, muerete, anda a morir, vete a morir, cortate las venas,
+    tirate de un puente, nadie te extrañaria, el mundo estaria mejor sin ti,
+    no sirves para nada, no sirves ni para, no vales nada, no vales para nada, nadie te quiere, nadie te soporta, a nadie le importas,
+    nadie te aguanta, por eso no tienes amigos, das asco, me das asco, que asco de persona, que persona tan patetica,
+    das verguenza, me das verguenza, no tienes cerebro, te falta cerebro, te falta inteligencia,
+    callate la boca, cierra el hocico, cierra el pico idiota, cierra la jeta, callate perro, callate perra, largate de aqui,
+    vete del servidor, no te queremos aqui, nadie te quiere aqui, ojala desaparezcas, ojala te calles,
+    tu mama es una zorra, tu madre es una zorra, tu mama es una perra, tu madre es una perra, la madre que te pario, tu puta madre,
+    hijo de perra, hija de perra, hijo de la gran perra, negro asqueroso, negra asquerosa, indio asqueroso, india asquerosa,
+    gordo asqueroso, gorda asquerosa, gordo de mierda, feo asqueroso, fea asquerosa, muerto de hambre, vete a tu pais,
+    das asco por ser diferente, chupame un huevo, chupame el pito, chupa mi pene, vete a chuparla, mandame nudes, manda nudes,
+    pasa nudes, pasa el pack, manda el pack, manda fotos desnuda, manda fotos desnudo, quiero cogerte, te voy a coger, me la pelas,
+    me la suda, me importa un carajo, vete al carajo, vete al diablo maldito, go die, kill yourself
+  `),
+];
+
+// Sin repetidos
+const PROHIBIDAS = [...new Set([...PALABRAS, ...FRASES])];
+
+// Minúsculas, sin tildes, sin trucos tipo "m13rd4" o "i d i o t a"
+function normalizar(t) {
+  return t
+    .replace(/https?:\/\/\S+|<a?:\w+:\d+>|<[@#][!&]?\d+>/g, " ")
+    .toLowerCase()
+    .normalize("NFC").replace(/ñ/g, "\u0001")
+    .normalize("NFD").replace(/\p{M}/gu, "").replace(/\u0001/g, "ñ")
+    .replace(/[\u200b-\u200f\u2060\ufeff]/g, "")
+    // Números y símbolos como letras, solo en palabras que ya tienen letras
+    .replace(/[\p{L}\p{N}@$]+/gu, (p) => (/\p{L}/u.test(p)
+      ? p.replace(/[013457@$]/g, (c) => ({ 0: "o", 1: "i", 3: "e", 4: "a", 5: "s", 7: "t", "@": "a", $: "s" })[c])
+      : p))
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    // Junta letras separadas
+    .replace(/(?<![\p{L}\p{N}])(?:\p{L} ){2,}\p{L}(?![\p{L}\p{N}])/gu, (p) => p.replace(/ /g, ""))
+    .trim();
+}
+
+// Permite letras repetidas ("idiooota") sin confundir "pero" con "perro"
+const patron = (frase) =>
+  frase.split(" ").map((p) => p.replace(/(.)\1*/g, (g, c) => (g.length > 1 ? `${c}{${g.length},}` : `${c}+`))).join(" ") +
+  (frase.includes(" ") ? "" : "(?:e?s)?"); // plurales de palabras sueltas
+
+// Las frases no cuentan si van negadas ("no eres un inútil"); las palabras sueltas siempre cuentan
+const unir = (l) => l.map(patron).join("|");
+const sueltas = PROHIBIDAS.filter((p) => !FRASES.includes(p));
+const FILTRO = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:(?:${unir(sueltas)})|(?<!(?<![\\p{L}\\p{N}])(?:no|nunca) )(?:${unir(FRASES)}))(?![\\p{L}\\p{N}])`, "u");
+
+const RESPUESTAS = [
+  "No deberías decir eso! piu 💛",
+  "Ups, parece que vi algo por ahí, piu 💛",
+  "Ay, ese teclado amaneció bravo hoy, piu 💛",
+  "Qué vocabulario tan... creativo. Mejor no, piu 💛",
+  "Mis plumitas se erizaron, piu 💛",
+  "Eso no estaba en el diccionario del vecindario, piu 💛",
+  "Voy a fingir que no leí eso. Mentira, sí lo leí, piu 💛",
+  "Qué elegancia la de Francia... ah no, piu 💛",
+  "Ese mensaje se fue a volar sin regreso, piu 💛",
+  "Intenta otra vez, pero en modo bonito, piu 💛",
+  "Me lo comí como si fuera una semillita. Sabía feo, piu 💛",
+  "Uy, qué palabrita. ¿La practicas frente al espejo?, piu 💛",
+  "Soy un pollito, no estoy listo para escuchar eso, piu 💛",
+  "Borrado. De nada, piu 💛",
+  "Tu mensaje tropezó y se cayó a la basura, piu 💛",
+  "Aquí hablamos con cariño, aunque cueste, piu 💛",
+  "Qué poético. Lástima que lo borré, piu 💛",
+  "Creo que se te escapó un pensamiento, piu 💛",
+  "Alerta de boquita traviesa, piu 💛",
+  "Eso sonó mejor en tu cabeza, ¿verdad?, piu 💛",
+  "Ni mi abuela gallina habla así, piu 💛",
+  "Respira, toma agüita y vuelve a escribir, piu 💛",
+  "Qué fuerte amaneció el chat, piu 💛",
+  "Lo siento, ese mensaje no pasó el control de ternura, piu 💛",
+  "Palabra detectada. Misión pollito completada, piu 💛",
+  "¿Besas a tu pollito con ese pico?, piu 💛",
+  "Ajá, muy bonito. Ahora sin eso, piu 💛",
+  "Se te cayó la educación, recógela, piu 💛",
+  "Mejor guardemos esa palabra bajo siete llaves, piu 💛",
+  "Pío pío, traducción: eso no, piu 💛",
+  "Tan lindo que escribes cuando quieres, hoy no quisiste, piu 💛",
+  "Ese mensaje venía con picante de más, piu 💛",
+  "Uy no, qué pena con los vecinos, piu 💛",
+  "Hice como que no vi nada y lo borré, piu 💛",
+  "Tu teclado necesita un baño de burbujas, piu 💛",
+  "Cambiemos esa palabra por algo como 'panquecito', piu 💛",
+  "Vi eso. Los pollitos lo vemos todo, piu 💛",
+  "Qué manera tan original de no ser amable, piu 💛",
+  "Ese no era el canal para eso. Ninguno lo es, piu 💛",
+  "Mi huevito casi se rompe del susto, piu 💛",
+  "Ups, mensaje extraviado en el gallinero, piu 💛",
+  "Con calma, campeón del vocabulario, piu 💛",
+  "Aplausos por la creatividad, abucheos por la palabra, piu 💛",
+  "Eso se queda entre tú, yo y la papelera, piu 💛",
+  "El filtro del pollito nunca duerme, piu 💛",
+  "Qué tal si mejor mandas un corazoncito, piu 💛",
+  "Cuidado, que las paredes del vecindario escuchan, piu 💛",
+  "Esa palabra está castigada en un rincón, piu 💛",
+  "Te lo borré antes de que te arrepintieras, piu 💛",
+  "Picotazo de advertencia: habla bonito, piu 💛",
+];
+
+// Devuelve true si el mensaje tenía algo prohibido
+async function filtrar(m) {
+  if (!m.guildId || m.system || !m.author || m.author.bot || !m.content) return false;
+  if (!FILTRO.test(normalizar(m.content))) return false;
+  try {
+    await m.delete();
+  } catch (e) {
+    console.error("[Filtro]", e.message); // suele ser falta del permiso Gestionar mensajes
+    return true;
+  }
+  const respuesta = RESPUESTAS[Math.floor(Math.random() * RESPUESTAS.length)];
+  const aviso = await m.channel.send({
+    content: `<@${m.author.id}> ${respuesta}`,
+    allowedMentions: { users: [m.author.id] },
+  });
+  setTimeout(() => aviso.delete().catch(() => {}), BORRAR_RESPUESTA_MS);
+  return true;
+}
+
 // ── Discord ──
 client.on(Events.InteractionCreate, async (i) => {
   console.log("[Interacción]", i.customId ?? i.commandName, Date.now() - i.createdTimestamp, "ms");
@@ -1548,10 +1728,17 @@ client.on(Events.InteractionCreate, async (i) => {
 });
 
 client.on(Events.MessageCreate, (m) => mensajeTicket(m).catch((e) => console.error("[Ticket]", e.message)));
-client.on(Events.MessageCreate, (m) => {
+client.on(Events.MessageCreate, async (m) => {
   if (buscarTicket(m.channelId)) return; // en los tickets no, para que no se mezcle
+  // Un mensaje borrado por el filtro no da XP ni activa al pollito
+  if (await filtrar(m).catch((e) => console.error("[Filtro]", e.message))) return;
   pollito(m).catch((e) => console.error("[Pollito]", e.message));
   niveles.ganarXp(m).catch((e) => console.error("[Niveles]", e.message));
+});
+// También revisa los mensajes editados, para que no se salten el filtro
+client.on(Events.MessageUpdate, (_antes, m) => {
+  if (buscarTicket(m.channelId)) return;
+  filtrar(m).catch((e) => console.error("[Filtro]", e.message));
 });
 
 // Si alguien borra el canal a mano, el ticket queda cerrado
@@ -1610,3 +1797,4 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
+
