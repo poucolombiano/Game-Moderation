@@ -6,6 +6,7 @@ const ESPERA = 60 * 1000; // normal: un mensaje por minuto da XP
 const ESPERA_EVENTO = 30 * 1000; // durante /xpevent
 const CANAL_ANUNCIOS = "1585658709655421065"; // donde se anuncian las subidas de nivel
 const CANALES_SIN_XP = []; // IDs de canales donde no se gana XP (spam, comandos, etc.)
+const TOP_TAMANO = 20; // cuántos salen en /leaderboard
 
 // XP total para llegar a un nivel: el 1 cuesta 100 y cada nivel siguiente cuesta 20 más
 const xpPara = (n) => 10 * n * n + 90 * n;
@@ -26,16 +27,23 @@ module.exports = ({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELE
     return xpPara(previo);
   }
 
-  // Entrega los roles que falten (y con quitar = true, retira los que sobren)
-  async function ponerRoles(miembro, nivel, quitar = false) {
+  // Deja solo el rol de nivel más alto que le corresponde y quita los demás
+  async function ponerRoles(miembro, nivel) {
     const editable = (id) => miembro.guild.roles.cache.get(id)?.editable;
-    const faltan = hitos.filter((n) => n <= nivel).map((n) => NIVELES[n])
-      .filter((id) => !miembro.roles.cache.has(id) && editable(id));
-    const sobran = quitar
-      ? hitos.filter((n) => n > nivel).map((n) => NIVELES[n]).filter((id) => miembro.roles.cache.has(id) && editable(id))
-      : [];
-    if (sobran.length) await miembro.roles.remove(sobran, "Ajuste de nivel");
-    if (faltan.length) await miembro.roles.add(faltan, `Nivel ${nivel}`);
+    const hito = hitos.filter((n) => n <= nivel).pop();
+    const actual = hito ? NIVELES[hito] : null;
+    // Si el bot no puede dar el rol nuevo, no quita los anteriores
+    if (actual && !editable(actual)) return;
+
+    const sobran = hitos.map((n) => NIVELES[n])
+      .filter((id) => id !== actual && miembro.roles.cache.has(id) && editable(id));
+    const falta = actual && !miembro.roles.cache.has(actual);
+    if (!sobran.length && !falta) return;
+
+    // Se cambia todo en una sola llamada para que no se pisen
+    const roles = [...miembro.roles.cache.keys()].filter((id) => id !== miembro.guild.id && !sobran.includes(id));
+    if (falta) roles.push(actual);
+    await miembro.roles.set(roles, `Nivel ${nivel}`);
   }
 
   const barra = (parte, total) => {
@@ -76,7 +84,7 @@ module.exports = ({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELE
       const xp = Math.min(xpPara(NIVEL_MAX), antes + ganado);
       guardar(userId, xp);
       const nivel = nivelDe(xp);
-      await ponerRoles(miembro, nivel, true).catch((e) => console.error("[Niveles]", e.message));
+      await ponerRoles(miembro, nivel).catch((e) => console.error("[Niveles]", e.message));
       if (nivel > nivelDe(antes)) await anunciar(m, nivel).catch((e) => console.error("[Niveles]", e.message));
     });
   }
@@ -99,6 +107,19 @@ module.exports = ({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELE
     });
   }
 
+  // ── /leaderboard ──
+  async function leaderboard(i) {
+    const medallas = ["🥇", "🥈", "🥉"];
+    const lista = posiciones().slice(0, TOP_TAMANO).map(([id, dato], n) =>
+      `${medallas[n] || `**${n + 1}.**`} <@${id}> · Nivel **${nivelDe(dato.xp)}** (${dato.xp} XP)`);
+    await i.editReply({
+      embeds: [celeste()
+        .setTitle(`🏆 Top ${TOP_TAMANO} de niveles`)
+        .setDescription(lista.join("\n") || "Todavía nadie tiene XP.")],
+      allowedMentions: { parse: [] },
+    });
+  }
+
   // ── /setlevel ──
   async function setlevel(i) {
     const usuario = i.options.getUser("user", true);
@@ -109,7 +130,7 @@ module.exports = ({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELE
       const miembro = await i.guild.members.fetch({ user: usuario.id, force: true }).catch(() => null);
       if (!miembro) return i.editReply("Ese usuario no está en el servidor.");
       guardar(usuario.id, xpPara(nivel));
-      await ponerRoles(miembro, nivel, true);
+      await ponerRoles(miembro, nivel);
       await i.editReply({ content: `<@${usuario.id}> ahora es nivel ${nivel}.`, allowedMentions: { parse: [] } });
     });
   }
@@ -128,7 +149,8 @@ module.exports = ({ datos, leerDato, guardarDato, mutes, enCola, celeste, NIVELE
     });
   }
 
-  return { ganarXp, level, setlevel, evento };
+  return { ganarXp, level, leaderboard, setlevel, evento };
 };
 module.exports.xpPara = xpPara;
 module.exports.nivelDe = nivelDe;
+
