@@ -322,8 +322,12 @@ const botonesRevision = () =>
     new ButtonBuilder().setCustomId("rev_ok").setLabel("Revisado").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId("rev_mejorar").setLabel("Puede mejorar").setStyle(ButtonStyle.Secondary));
 
-// Registro en el canal de logs, etiquetando a Admin y Owner.
+// Registro en los canales de logs: las sanciones van a CANAL_LOG_MOD y lo demás a CANAL_LOG_GENERAL.
 // Con "sancionado" se añaden sus últimos mensajes y los botones de revisión
+const CANAL_LOG_GENERAL = "1585658709886111964";
+const TITULOS_SANCION = ["/warn", "/mute", "/requestban", "/unmute"];
+const TITULOS_CON_PING = ["/requestban"]; // solo estos etiquetan a Admin y Owner
+
 async function registrar(i, titulo, campos, sancionado) {
   try {
     const embeds = [celeste().setTitle(titulo).addFields(
@@ -332,11 +336,14 @@ async function registrar(i, titulo, campos, sancionado) {
       { name: "Usado en", value: `<#${i.channelId}>` }
     ).setTimestamp()];
     if (sancionado) embeds.push(await embedMensajes(i.guild.id, sancionado));
-    await enviar(CANAL_LOG_MOD, {
-      content: ALTOS.map((id) => `<@&${id}>`).join(" "),
+
+    const canal = TITULOS_SANCION.includes(titulo) ? CANAL_LOG_MOD : CANAL_LOG_GENERAL;
+    const conPing = TITULOS_CON_PING.includes(titulo);
+    await enviar(canal, {
+      content: conPing ? ALTOS.map((id) => `<@&${id}>`).join(" ") : undefined,
       embeds,
       components: sancionado ? [botonesRevision()] : [],
-      allowedMentions: { roles: ALTOS },
+      allowedMentions: conPing ? { roles: ALTOS } : { parse: [] },
     });
     return true;
   } catch (e) {
@@ -1328,6 +1335,7 @@ const COMANDOS_MOD = {
     options: [opcion(6, "user", "Usuario", { required: false })] },
   setlevel: { roles: ALTOS, run: (i) => niveles.setlevel(i), description: "Fijar el nivel de un usuario",
     options: [opcion(6, "user", "Usuario"), opcion(4, "value", "Nivel (0-100)", { min_value: 0, max_value: 100 })] },
+  leaderboard: { publico: true, run: (i) => niveles.leaderboard(i), description: "Top 20 de usuarios por nivel" },
   xpevent: { roles: [], publico: true, run: (i) => niveles.evento(i, true), description: "Inicia el evento de XP x2" },
   xpend: { roles: [], publico: true, run: (i) => niveles.evento(i, false), description: "Termina el evento de XP x2" },
 };
@@ -1948,5 +1956,4 @@ cargarDatos()
   .then(diagnosticar)
   .then(conectar)
   .catch((e) => { console.error("[Datos]", e.message); process.exit(1); });
-
 
